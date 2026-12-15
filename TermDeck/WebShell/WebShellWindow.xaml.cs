@@ -83,6 +83,9 @@ public partial class WebShellWindow : Window
     /// <summary>由 bridge 在 RPC 返回后调度，避免消息处理期间进入模态移动循环。</summary>
     public void BeginWindowDrag() => FramelessWindowFrame.BeginDrag(this);
 
+    /// <summary>由 bridge 在 RPC 返回后调度，按边/角进入系统缩放循环。</summary>
+    public void BeginWindowResize(string edge) => FramelessWindowFrame.BeginResize(this, edge);
+
     private void PostWindowState()
     {
         _bridge?.PostEvent("window.stateChanged", new
@@ -178,7 +181,7 @@ public partial class WebShellWindow : Window
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDevToolsEnabled = Debugger.IsAttached
             || string.Equals(Environment.GetEnvironmentVariable("TERMDECK_WEBUI_DEVTOOLS"), "1", StringComparison.Ordinal);
-        core.Settings.AreDefaultContextMenusEnabled = true;
+        core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.IsZoomControlEnabled = false;
         core.Settings.IsPasswordAutosaveEnabled = false;
         core.Settings.IsGeneralAutofillEnabled = false;

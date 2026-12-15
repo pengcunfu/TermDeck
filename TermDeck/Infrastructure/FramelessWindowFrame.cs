@@ -61,6 +61,38 @@ internal static class FramelessWindowFrame
         _ = SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
     }
 
+    /// <summary>
+    /// 按边/角进入系统缩放循环。WebView2 的子窗口覆盖整个客户区，
+    /// 顶层窗口收不到边缘的 WM_NCHITTEST，因此由界面检测到边缘后经 RPC 调用这里。
+    /// </summary>
+    public static void BeginResize(Window window, string edge)
+    {
+        if (window.WindowState != WindowState.Normal)
+            return;
+
+        int hit = edge switch
+        {
+            "n" => HTTOP,
+            "s" => HTBOTTOM,
+            "w" => HTLEFT,
+            "e" => HTRIGHT,
+            "nw" => HTTOPLEFT,
+            "ne" => HTTOPRIGHT,
+            "sw" => HTBOTTOMLEFT,
+            "se" => HTBOTTOMRIGHT,
+            _ => 0,
+        };
+        if (hit == 0)
+            return;
+
+        IntPtr hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero)
+            return;
+
+        _ = ReleaseCapture();
+        _ = SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)hit, IntPtr.Zero);
+    }
+
     /// <summary>窗口关闭时卸载消息钩子；之后句柄销毁不再有回调。</summary>
     public static void Release(Window window)
     {

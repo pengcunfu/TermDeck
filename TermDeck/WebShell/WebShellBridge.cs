@@ -37,6 +37,7 @@ internal sealed class WebShellBridge : IDisposable
     private readonly int _uiThreadId;
     private readonly SynchronizationContext? _uiContext;
     private bool _disposed;
+    private bool _folderPickerOpen;
 
     public WebShellBridge(CoreWebView2 core, WebShellWindow window)
     {
@@ -220,6 +221,13 @@ internal sealed class WebShellBridge : IDisposable
                 _ = _window.Dispatcher.BeginInvoke(new Action(() => _window.BeginWindowDrag()));
                 return new { ok = true };
 
+            case "window.resize":
+            {
+                string edge = GetString(parameters, "edge") ?? "";
+                _ = _window.Dispatcher.BeginInvoke(new Action(() => _window.BeginWindowResize(edge)));
+                return new { ok = true };
+            }
+
             case "workspace.list":
                 return new
                 {
@@ -229,13 +237,24 @@ internal sealed class WebShellBridge : IDisposable
 
             case "workspace.pickFolder":
             {
-                var dialog = new Microsoft.Win32.OpenFolderDialog
+                // 模态对话框会泵送消息循环，重复请求不能再叠一个对话框
+                if (_folderPickerOpen)
+                    return new { path = (string?)null };
+                _folderPickerOpen = true;
+                try
                 {
-                    Title = "选择项目文件夹",
-                    Multiselect = false,
-                };
-                bool? ok = dialog.ShowDialog(_window);
-                return new { path = ok == true ? dialog.FolderName : null };
+                    var dialog = new Microsoft.Win32.OpenFolderDialog
+                    {
+                        Title = "选择项目文件夹",
+                        Multiselect = false,
+                    };
+                    bool? ok = dialog.ShowDialog(_window);
+                    return new { path = ok == true ? dialog.FolderName : null };
+                }
+                finally
+                {
+                    _folderPickerOpen = false;
+                }
             }
 
             case "workspace.add":

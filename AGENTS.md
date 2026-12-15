@@ -21,6 +21,7 @@
 5. 终端安全相关改动（ConPTY 启动参数、进程树回收、路径越界校验）必须跑 `make test`；`STARTF_USESTDHANDLES` + 空句柄是子进程挂接伪控制台的必要条件，不要删。
 6. Git 命令一律走 `GitCli`（串行、超时、`-z`、`core.quotepath=false`），不要在别处直接 `Process.Start("git")`。
 7. 前端对后端的所有调用走 `@/bridge/rpc`，不要直接 `window.chrome.webview`。
+8. 不要结束用户正在运行的 TermDeck 进程：TermDeck 支持多实例，用户可能正开着生产实例。需要启动或验证时，用独立的 `TERMDECK_DATA_DIR` 另起一个实例，测完只关闭自己启动的那个；避免执行会调用 `stop-app` 的 `make build` / `make run`，改用 `npm run build` 与 `dotnet build`。
 
 ## 常用命令
 

@@ -144,6 +144,7 @@ export interface Api {
   'window.toggleMaximize': { params?: undefined; result: { maximized: boolean } }
   'window.close': { params?: undefined; result: { ok: boolean } }
   'window.drag': { params?: undefined; result: { ok: boolean } }
+  'window.resize': { params: { edge: 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se' }; result: { ok: boolean } }
 
   'workspace.list': { params?: undefined; result: { workspaces: Workspace[]; shells: ShellInfo[] } }
   'workspace.pickFolder': { params?: undefined; result: { path?: string } }

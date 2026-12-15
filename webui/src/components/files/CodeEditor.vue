@@ -39,7 +39,7 @@ onMounted(() => {
     scrollBeyondLastLine: false,
     smoothScrolling: true,
     tabSize: 4,
-    wordWrap: 'off',
+    wordWrap: layout.wordWrap ? 'on' : 'off',
     renderWhitespace: 'selection',
     padding: { top: 10, bottom: 10 },
     scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false },
@@ -90,6 +90,13 @@ watch(
   () => props.readOnly,
   (readOnly) => {
     editor?.updateOptions({ readOnly })
+  },
+)
+
+watch(
+  () => layout.wordWrap,
+  (enabled) => {
+    editor?.updateOptions({ wordWrap: enabled ? 'on' : 'off' })
   },
 )
 

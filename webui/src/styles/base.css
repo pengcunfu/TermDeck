@@ -21,6 +21,11 @@ body {
   user-select: none;
 }
 
+html[data-resize-edge],
+html[data-resize-edge] * {
+  cursor: var(--td-resize-cursor) !important;
+}
+
 input,
 textarea,
 .selectable {

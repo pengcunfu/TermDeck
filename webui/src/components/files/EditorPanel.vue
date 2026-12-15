@@ -4,11 +4,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import { useFilesStore, type OpenFile } from '@/stores/files'
+import { useLayoutStore } from '@/stores/layout'
 import { fileUrl, formatBytes } from '@/utils/format'
 import CodeEditor from './CodeEditor.vue'
 
 const workspaces = useWorkspacesStore()
 const files = useFilesStore()
+const layout = useLayoutStore()
 
 const wsId = computed(() => workspaces.activeId)
 const state = computed(() => files.byWorkspace[wsId.value])
@@ -131,6 +133,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
         <span class="file-path ellipsis" :title="activeFile.path">{{ activeFile.path }}</span>
         <span v-if="activeFile.encoding" class="meta">{{ activeFile.encoding }} · {{ activeFile.eol }}</span>
         <span class="spacer"></span>
+        <button
+          v-if="activeFile.mode === 'code' || (activeFile.mode === 'markdown' && !activeFile.previewMode)"
+          class="tool-btn"
+          :class="{ active: layout.wordWrap }"
+          :title="layout.wordWrap ? '关闭自动换行' : '开启自动换行'"
+          @click="layout.toggleWordWrap()"
+        >
+          自动换行
+        </button>
         <button
           v-if="activeFile.mode === 'markdown'"
           class="tool-btn"

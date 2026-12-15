@@ -11,6 +11,7 @@ import { useGitStore } from '@/stores/git'
 import { loadSession, saveSessionNow, scheduleSessionSave } from '@/utils/session'
 import { applyDocumentTheme } from '@/utils/theme'
 import { applyMonacoTheme } from '@/utils/monaco'
+import { installWindowResize } from '@/utils/windowResize'
 import TitleBar from '@/components/layout/TitleBar.vue'
 import WorkspaceRail from '@/components/layout/WorkspaceRail.vue'
 import Sidebar from '@/components/layout/Sidebar.vue'
@@ -123,10 +124,12 @@ function onGlobalKeyDown(event: KeyboardEvent) {
 }
 
 let saveWatcherReady = false
+let disposeWindowResize: (() => void) | null = null
 
 onMounted(async () => {
   terminals.bindEvents()
   files.bindEvents()
+  disposeWindowResize = installWindowResize(() => !app.maximized)
   rpc.on('window.stateChanged', ({ maximized }) => {
     app.maximized = maximized
   })
@@ -158,6 +161,7 @@ onMounted(async () => {
       layout.sidebarCollapsed = !!session.layout.sidebarCollapsed
       layout.sidebarTab = session.layout.sidebarTab === 'git' ? 'git' : 'files'
       if (typeof session.layout.editorVisible === 'boolean') layout.editorVisible = session.layout.editorVisible
+      if (typeof session.layout.wordWrap === 'boolean') layout.setWordWrap(session.layout.wordWrap)
       if (session.layout.theme === 'light' || session.layout.theme === 'dark') layout.applyTheme(session.layout.theme)
     }
     for (const ws of workspaces.workspaces) {
@@ -186,6 +190,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeyDown, true)
+  disposeWindowResize?.()
+  disposeWindowResize = null
   if (saveWatcherReady) void saveSessionNow()
 })
 </script>

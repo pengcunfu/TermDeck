@@ -8,6 +8,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
     activeId: '',
     shells: [] as ShellInfo[],
     loaded: false,
+    addingFromFolder: false,
   }),
   getters: {
     active(state): Workspace | undefined {
@@ -33,11 +34,19 @@ export const useWorkspacesStore = defineStore('workspaces', {
       this.shells = res.shells
     },
     async addFromFolder(): Promise<Workspace | null> {
-      const picked = await rpc.invoke('workspace.pickFolder')
-      if (!picked.path) return null
-      const ws = await rpc.invoke('workspace.add', { path: picked.path })
-      await this.reload()
-      return ws
+      // 对话框打开期间忽略重复点击，避免关掉一个又弹出下一个
+      if (this.addingFromFolder) return null
+      this.addingFromFolder = true
+      try {
+        // 原生文件夹对话框是阻塞交互，用户可能停留任意长时间，不能走默认 RPC 超时
+        const picked = await rpc.invoke('workspace.pickFolder', undefined, { timeoutMs: 0 })
+        if (!picked.path) return null
+        const ws = await rpc.invoke('workspace.add', { path: picked.path })
+        await this.reload()
+        return ws
+      } finally {
+        this.addingFromFolder = false
+      }
     },
     async update(
       id: string,

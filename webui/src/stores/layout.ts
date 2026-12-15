@@ -1,6 +1,24 @@
 import { defineStore } from 'pinia'
 import { applyDocumentTheme, loadStoredTheme, storeTheme, type ThemeMode } from '@/utils/theme'
 
+const WORD_WRAP_KEY = 'termdeck.wordWrap'
+
+function loadStoredWordWrap(): boolean {
+  try {
+    return localStorage.getItem(WORD_WRAP_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function storeWordWrap(value: boolean) {
+  try {
+    localStorage.setItem(WORD_WRAP_KEY, value ? '1' : '0')
+  } catch {
+    // 无痕/受限环境下忽略
+  }
+}
+
 export const useLayoutStore = defineStore('layout', {
   state: () => ({
     sidebarWidth: 280,
@@ -9,6 +27,7 @@ export const useLayoutStore = defineStore('layout', {
     sidebarTab: 'files' as 'files' | 'git',
     editorVisible: true,
     theme: loadStoredTheme() as ThemeMode,
+    wordWrap: loadStoredWordWrap(),
   }),
   actions: {
     setSidebarWidth(width: number) {
@@ -27,6 +46,13 @@ export const useLayoutStore = defineStore('layout', {
     },
     toggleTheme() {
       this.applyTheme(this.theme === 'dark' ? 'light' : 'dark')
+    },
+    setWordWrap(value: boolean) {
+      this.wordWrap = value
+      storeWordWrap(value)
+    },
+    toggleWordWrap() {
+      this.setWordWrap(!this.wordWrap)
     },
   },
 })

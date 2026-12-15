@@ -31,8 +31,9 @@ class RpcClient {
     this.transport.onMessage((data) => this.handle(data))
   }
 
-  invoke<M extends Method>(method: M, params?: Params<M>): Promise<Result<M>> {
-    return this.invokeAny(method, params) as Promise<Result<M>>
+  /** timeoutMs <= 0 表示不设超时（用于等待用户交互的阻塞调用）。 */
+  invoke<M extends Method>(method: M, params?: Params<M>, options?: { timeoutMs?: number }): Promise<Result<M>> {
+    return this.invokeAny(method, params, options?.timeoutMs) as Promise<Result<M>>
   }
 
   invokeAny(method: string, params?: unknown, timeoutMs = 30000): Promise<unknown> {
@@ -40,10 +41,13 @@ class RpcClient {
     const message = { id, method, params }
 
     return new Promise<unknown>((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        this.pending.delete(id)
-        reject(new RpcError('E_TIMEOUT', `调用 ${method} 超时`))
-      }, timeoutMs)
+      const timer =
+        timeoutMs > 0
+          ? window.setTimeout(() => {
+              this.pending.delete(id)
+              reject(new RpcError('E_TIMEOUT', `调用 ${method} 超时`))
+            }, timeoutMs)
+          : 0
 
       this.pending.set(id, { resolve, reject, timer })
 

@@ -23,6 +23,7 @@ export interface SessionData {
     sidebarTab?: 'files' | 'git'
     editorVisible?: boolean
     theme?: 'dark' | 'light'
+    wordWrap?: boolean
   }
   workspaces?: Record<string, SessionWorkspaceData>
 }
@@ -65,6 +66,7 @@ export async function saveSessionNow() {
       sidebarTab: layout.sidebarTab,
       editorVisible: layout.editorVisible,
       theme: layout.theme,
+      wordWrap: layout.wordWrap,
     },
     workspaces: {},
   }
