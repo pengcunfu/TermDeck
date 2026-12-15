@@ -20,7 +20,7 @@ export interface SessionData {
     sidebarWidth?: number
     editorWidth?: number
     sidebarCollapsed?: boolean
-    sidebarTab?: 'files' | 'git' | 'sessions'
+    sidebarTab?: 'files' | 'git' | 'sessions' | 'makefile'
     editorVisible?: boolean
     theme?: 'dark' | 'light'
     wordWrap?: boolean

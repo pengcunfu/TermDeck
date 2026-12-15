@@ -5,6 +5,7 @@ import { useWorkspacesStore } from '@/stores/workspaces'
 import FileTree from '@/components/files/FileTree.vue'
 import GitPanel from '@/components/git/GitPanel.vue'
 import ClaudeSessionsPanel from '@/components/sessions/ClaudeSessionsPanel.vue'
+import MakefilePanel from '@/components/make/MakefilePanel.vue'
 
 const layout = useLayoutStore()
 const workspaces = useWorkspacesStore()
@@ -29,6 +30,14 @@ const wsId = computed(() => workspaces.activeId)
       >
         会话
       </button>
+      <button
+        class="sidebar-tab"
+        :class="{ active: layout.sidebarTab === 'makefile' }"
+        title="识别并执行 Makefile 中的命令"
+        @click="layout.sidebarTab = 'makefile'"
+      >
+        Makefile
+      </button>
     </div>
     <div class="sidebar-body">
       <template v-if="wsId">
@@ -37,6 +46,11 @@ const wsId = computed(() => workspaces.activeId)
         <ClaudeSessionsPanel
           v-if="layout.sidebarTab === 'sessions'"
           :key="'sessions-' + wsId"
+          :workspace-id="wsId"
+        />
+        <MakefilePanel
+          v-if="layout.sidebarTab === 'makefile'"
+          :key="'make-' + wsId"
           :workspace-id="wsId"
         />
       </template>

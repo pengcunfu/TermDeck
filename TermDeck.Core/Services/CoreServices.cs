@@ -1,6 +1,7 @@
 using TermDeck.Core.Claude.Services;
 using TermDeck.Core.Files.Services;
 using TermDeck.Core.Git.Services;
+using TermDeck.Core.Makefiles.Services;
 using TermDeck.Core.Session;
 using TermDeck.Core.Terminal.Services;
 using TermDeck.Core.Workspaces.Services;
@@ -17,6 +18,7 @@ public static class CoreServices
     public static GitService Git { get; private set; } = null!;
     public static SessionStore Session { get; private set; } = null!;
     public static ClaudeSessionService ClaudeSessions { get; private set; } = null!;
+    public static MakefileService Makefiles { get; private set; } = null!;
 
     public static void Initialize()
     {
@@ -29,6 +31,7 @@ public static class CoreServices
         Git = new GitService();
         Session = new SessionStore();
         ClaudeSessions = new ClaudeSessionService();
+        Makefiles = new MakefileService();
     }
 
     public static void Shutdown()

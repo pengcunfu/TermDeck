@@ -143,6 +143,18 @@ export interface ClaudeSessionInfo {
   sizeBytes: number
 }
 
+export interface MakefileTargetInfo {
+  name: string
+  description?: string
+  isDefault: boolean
+}
+
+export interface MakefileInfo {
+  exists: boolean
+  file?: string
+  targets: MakefileTargetInfo[]
+}
+
 export interface AppInfo {
   name: string
   version: string
@@ -255,6 +267,8 @@ export interface Api {
 
   'claudeSessions.list': { params: { workspaceId: string }; result: { sessions: ClaudeSessionInfo[] } }
   'claudeSessions.delete': { params: { workspaceId: string; sessionId: string }; result: { ok: boolean } }
+
+  'makefile.list': { params: { workspaceId: string }; result: MakefileInfo }
 
   'session.load': { params?: undefined; result: { data?: string } }
   'session.save': { params: { data: string }; result: { ok: boolean } }

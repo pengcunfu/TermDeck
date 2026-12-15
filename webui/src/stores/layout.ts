@@ -24,7 +24,7 @@ export const useLayoutStore = defineStore('layout', {
     sidebarWidth: 280,
     editorWidth: 520,
     sidebarCollapsed: false,
-    sidebarTab: 'files' as 'files' | 'git' | 'sessions',
+    sidebarTab: 'files' as 'files' | 'git' | 'sessions' | 'makefile',
     editorVisible: true,
     theme: loadStoredTheme() as ThemeMode,
     wordWrap: loadStoredWordWrap(),

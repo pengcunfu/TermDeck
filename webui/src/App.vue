@@ -171,7 +171,9 @@ onMounted(async () => {
           ? 'git'
           : session.layout.sidebarTab === 'sessions'
             ? 'sessions'
-            : 'files'
+            : session.layout.sidebarTab === 'makefile'
+              ? 'makefile'
+              : 'files'
       if (typeof session.layout.editorVisible === 'boolean') layout.editorVisible = session.layout.editorVisible
       if (typeof session.layout.wordWrap === 'boolean') layout.setWordWrap(session.layout.wordWrap)
       if (session.layout.theme === 'light' || session.layout.theme === 'dark') layout.applyTheme(session.layout.theme)
