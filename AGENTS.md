@@ -10,7 +10,7 @@
 - `TermDeck.Core/`：服务层，可单测。模块按目录组织：`Workspaces`（工作空间）、`Terminal`（ConPTY：`Native/ConPtyNative` + `Services/ConPtySession` + `TerminalManager` + `ShellCatalog`）、`Files`（文件树 / 读写 / 监听 / 类型检测 / 编码 / Markdown）、`Git`（`GitCli` + 解析器 + `GitService`）、`Session`（前端 JSON 会话存取）、`Services/CoreServices`（静态服务定位器）
 - `TermDeck.Tests/`：xunit，只引用 Core；解析器、路径安全、编码、ConPTY（cmd 回显）都有测试
 - `webui/`：Vue 3 + Vite + TS + Pinia + Element Plus；终端 xterm.js、编辑器 Monaco（`src/utils/monaco.ts` 统一初始化 worker 与主题）
-- `scripts/`：`stop-app` / `publish` / `package-release` / `upgrade` / `bump-version` / `installer.nsi` / `verify-version` / `generate-icon.py`
+- `scripts/`：`publish` / `package-release` / `upgrade` / `bump-version` / `installer.nsi` / `verify-version` / `generate-icon.py`
 
 ## 硬性约定
 
@@ -21,7 +21,7 @@
 5. 终端安全相关改动（ConPTY 启动参数、进程树回收、路径越界校验）必须跑 `make test`；`STARTF_USESTDHANDLES` + 空句柄是子进程挂接伪控制台的必要条件，不要删。
 6. Git 命令一律走 `GitCli`（串行、超时、`-z`、`core.quotepath=false`），不要在别处直接 `Process.Start("git")`。
 7. 前端对后端的所有调用走 `@/bridge/rpc`，不要直接 `window.chrome.webview`。
-8. 不要结束用户正在运行的 TermDeck 进程：TermDeck 支持多实例，用户可能正开着生产实例。需要启动或验证时，用独立的 `TERMDECK_DATA_DIR` 另起一个实例，测完只关闭自己启动的那个；避免执行会调用 `stop-app` 的 `make build` / `make run`，改用 `npm run build` 与 `dotnet build`。
+8. 不要结束用户正在运行的 TermDeck 进程：TermDeck 支持多实例，用户可能正开着生产实例。Makefile 目标不会结束任何 TermDeck 进程。需要启动或验证时，用独立的 `TERMDECK_DATA_DIR` 另起一个实例，测完只关闭自己启动的那个；若构建因运行中的实例占用输出文件而失败，提示用户自行关闭，不要杀进程。
 
 ## 常用命令
 

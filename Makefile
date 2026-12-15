@@ -48,7 +48,7 @@ BUMP_ARGS ?=
 # ============================================================
 .DEFAULT_GOAL := help
 
-.PHONY: help build run test publish package upgrade bump-version verify clean stop-app webui
+.PHONY: help build run test publish package upgrade bump-version verify clean webui
 
 help:
 	@echo "TermDeck - available commands"
@@ -63,7 +63,6 @@ help:
 	@echo "  make upgrade      Bump patch version, package, then silently install the NSIS setup"
 	@echo "  make bump-version Bump version only (VERSION + csproj + CHANGELOG)"
 	@echo "  make verify       Check VERSION / TermDeck.csproj / CHANGELOG agree"
-	@echo "  make stop-app     Close a running host instance"
 	@echo "  make clean        Remove build output"
 	@echo ""
 	@echo "  setup directory: $(RELEASE_DIR)"
@@ -72,16 +71,13 @@ help:
 	@echo "  make upgrade BUMP_ARGS=\"-Note \\\"...\\\"\"   custom changelog bullet"
 	@echo "  CONFIG overrides the build configuration (default: Release)"
 
-stop-app:
-	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/stop-app.ps1
-
 webui:
 	@cd webui && { [ -d node_modules ] || npm install --no-audit --no-fund; } && npm run build
 
-build: webui stop-app
+build: webui
 	@dotnet build TermDeck.slnx -c $(CONFIG) --nologo
 
-run: webui stop-app
+run: webui
 	@dotnet run --project $(CSPROJ) -c Debug
 
 test:
