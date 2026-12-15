@@ -76,7 +76,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "© 2026 pengcunfu <contact@fireneb.
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 ; ---------------------------------------------------------------------------
-; Init: verify 64-bit Windows, stop a running instance, check runtimes.
+; Init: verify 64-bit Windows, check runtimes.
 ; ---------------------------------------------------------------------------
 Function .onInit
     SetRegView 64
@@ -86,14 +86,6 @@ Function .onInit
         MessageBox MB_ICONSTOP "本程序仅支持 64 位 Windows 10 / 11。" /SD IDOK
         Abort
     ${EndIf}
-
-    ; Close the running app (gracefully first, then force) before replacing files.
-    nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /T'
-    Pop $0
-    Sleep 1200
-    nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /F /T'
-    Pop $0
-    Sleep 300
 
     ; The host is framework-dependent: warn when the .NET 10 Desktop Runtime is missing.
     ClearErrors
@@ -130,6 +122,16 @@ FunctionEnd
 Section "主程序" SecMain
     SectionIn RO
     SetShellVarContext current
+
+    ; Close the running app (gracefully first, then force) only when installation
+    ; actually begins, so opening the installer never kills a running instance.
+    nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /T'
+    Pop $0
+    Sleep 1200
+    nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /F /T'
+    Pop $0
+    Sleep 300
+
     SetOutPath "$INSTDIR"
     SetOverwrite on
 
