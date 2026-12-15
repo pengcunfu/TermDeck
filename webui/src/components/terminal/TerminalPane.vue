@@ -12,6 +12,7 @@ import { useWorkspacesStore } from '@/stores/workspaces'
 import { utf8ToBase64 } from '@/utils/base64'
 import { useLayoutStore } from '@/stores/layout'
 import { xtermTheme } from '@/utils/theme'
+import { prepareClaudeCommand } from '@/utils/claude'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 
 const props = defineProps<{ workspaceId: string; leaf: PaneLeaf; focused: boolean }>()
@@ -162,18 +163,24 @@ async function spawn() {
   const rows = term.rows || 24
   lastCols = cols
   lastRows = rows
+  const claude = props.leaf.command
+    ? prepareClaudeCommand(props.leaf.command, props.leaf.claudeSessionId, !!props.leaf.restored)
+    : null
   try {
     const info = await rpc.invoke('terminal.create', {
       workspaceId: props.workspaceId,
       shellId: props.leaf.shellId,
       cols,
       rows,
-      command: props.leaf.command || undefined,
+      command: claude?.command || props.leaf.command || undefined,
       title: props.leaf.title || undefined,
     })
     if (disposed) {
       void rpc.invoke('terminal.close', { sessionId: info.sessionId }).catch(() => {})
       return
+    }
+    if (claude?.mode === 'new' && claude.sessionId) {
+      terminals.setClaudeSession(props.leaf.id, claude.sessionId)
     }
     terminals.setSession(props.leaf.id, info)
     unregister?.()

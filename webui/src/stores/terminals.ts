@@ -10,6 +10,10 @@ export interface PaneLeaf {
   shellId?: string
   command?: string
   title?: string
+  /** Claude Code 会话 id：首次启动时固定，之后恢复/重启都用 --resume 接回。 */
+  claudeSessionId?: string
+  /** 从 session.json 恢复的终端（用于旧会话没有 id 时退化为 --continue）。 */
+  restored?: boolean
   status: 'pending' | 'running' | 'exited' | 'error'
   exitCode?: number
   error?: string
@@ -42,6 +46,7 @@ export interface SerializedLeaf {
   shellId?: string
   command?: string
   title?: string
+  claudeSessionId?: string
 }
 export interface SerializedSplit {
   type: 'split'
@@ -83,13 +88,21 @@ function newId(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
 }
 
-function makeLeaf(opts?: { shellId?: string; command?: string; title?: string }): PaneLeaf {
+function makeLeaf(opts?: {
+  shellId?: string
+  command?: string
+  title?: string
+  claudeSessionId?: string
+  restored?: boolean
+}): PaneLeaf {
   return {
     type: 'leaf',
     id: newId(),
     shellId: opts?.shellId,
     command: opts?.command,
     title: opts?.title,
+    claudeSessionId: opts?.claudeSessionId,
+    restored: opts?.restored,
     status: 'pending',
   }
 }
@@ -109,6 +122,7 @@ function serializeNode(node: PaneNode): SerializedNode {
       shellId: node.shellId,
       command: node.command,
       title: node.title,
+      claudeSessionId: node.claudeSessionId,
     }
   }
   return {
@@ -122,7 +136,13 @@ function serializeNode(node: PaneNode): SerializedNode {
 
 function deserializeNode(node: SerializedNode): PaneNode {
   if (node.type === 'leaf') {
-    return makeLeaf({ shellId: node.shellId, command: node.command, title: node.title })
+    return makeLeaf({
+      shellId: node.shellId,
+      command: node.command,
+      title: node.title,
+      claudeSessionId: node.claudeSessionId,
+      restored: true,
+    })
   }
   return {
     type: 'split',
@@ -411,6 +431,16 @@ export const useTerminalsStore = defineStore('terminals', {
               leaf.error = undefined
               if (!leaf.title) leaf.title = info.title
             }
+          })
+        }
+      }
+    },
+
+    setClaudeSession(paneId: string, claudeSessionId: string) {
+      for (const ws of Object.values(this.byWorkspace)) {
+        for (const tab of ws.tabs) {
+          walkLeaves(tab.root, (leaf) => {
+            if (leaf.id === paneId) leaf.claudeSessionId = claudeSessionId
           })
         }
       }

@@ -9,6 +9,7 @@ Windows 上的多终端 / 多工作空间管理工具：把多个项目的 ConPT
 - **工作空间**：把任意项目文件夹登记为工作空间（颜色头像、重命名、排序、移除不删文件），左侧竖条一键切换
 - **真实终端**：Windows ConPTY 驱动，支持 PowerShell 7 / Windows PowerShell / cmd / Git Bash，多标签、左右/上下分屏、拖拽调整比例
 - **一键 Claude**：工具栏「Claude」按钮直接在工作空间根目录拉起 `claude`；每个工作空间可配置默认 shell 与启动命令
+- **Claude 会话续接**：每个 Claude 终端固定 session id（`--session-id`），应用重启 / 异常退出后自动用 `--resume <id>` 接回原会话；旧会话无 id 时退化为 `--continue`
 - **不丢会话**：切换工作空间 / 标签时终端进程与输出保持运行；关闭终端或退出应用时整棵进程树可靠回收（Job Object）
 - **会话恢复**：重启应用后自动恢复上次的工作空间、终端标签、分屏布局与打开的文件
 
@@ -60,6 +61,7 @@ make run       # Debug 构建并启动
 make test      # xunit 单元测试（含 ConPTY 集成测试）
 make publish   # 单文件发布 -> publish/win-x64/TermDeck.exe
 make package   # 便携 zip + NSIS 安装程序 -> publish/release/
+make upgrade   # 发布并原地升级生产安装（默认 D:/App/Tools/TermDeck/TermDeck.exe）
 make verify    # 校验 VERSION / csproj / CHANGELOG 一致
 ```
 

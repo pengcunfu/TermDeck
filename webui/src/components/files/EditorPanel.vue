@@ -415,8 +415,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
           </div>
           <iframe
             v-else-if="activeFile.mode === 'pdf'"
+            :key="activeFile.path + activeFile.mtimeMs"
             class="pdf-frame"
-            :src="fileUrl(wsId, activeFile.path)"
+            :src="`${fileUrl(wsId, activeFile.path)}&t=${activeFile.mtimeMs}`"
             :title="activeFile.name"
           ></iframe>
           <div v-else-if="activeFile.mode === 'audio'" class="media-center">

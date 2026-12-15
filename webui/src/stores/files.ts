@@ -124,9 +124,14 @@ export const useFilesStore = defineStore('files', {
         }
         for (const file of state.openFiles) {
           const parent = dirname(file.path)
-          if (full || dirs.includes(parent)) {
-            if (!file.loading) file.externalChanged = true
+          if (!full && !dirs.includes(parent)) continue
+          if (file.loading || file.saving) continue
+          // 预览/未编辑文件直接重载；有未保存修改时保留编辑内容，仅标记外部变更
+          if (this.isDirty(file)) {
+            file.externalChanged = true
+            continue
           }
+          void this.reloadFile(workspaceId, file.id)
         }
       })
     },

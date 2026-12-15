@@ -33,17 +33,24 @@ RUNTIME     := win-x64
 PUBLISH_DIR := publish/$(RUNTIME)
 RELEASE_DIR := publish/release
 
+# Production install replaced by `make upgrade` (Windows only).
+# Override on the command line, e.g.
+#   make upgrade UPGRADE_EXE=D:/Other/TermDeck/TermDeck.exe
+UPGRADE_EXE  ?= D:/App/Tools/TermDeck/TermDeck.exe
+UPGRADE_FROM ?= $(PUBLISH_DIR)/TermDeck.exe
+
 VER := $(strip $(file <VERSION))
 
 PS ?= $(if $(wildcard C:/Program$(sp)Files/PowerShell/7/pwsh.exe),pwsh,powershell)
 
 CONFIG ?= Release
 ARGS   ?=
+UPGRADE_ARGS ?=
 
 # ============================================================
 .DEFAULT_GOAL := help
 
-.PHONY: help build run test publish package verify clean stop-app webui
+.PHONY: help build run test publish package upgrade verify clean stop-app webui
 
 help:
 	@echo "TermDeck - available commands"
@@ -55,10 +62,13 @@ help:
 	@echo "  make test         Run the xunit suite (TermDeck.Tests)"
 	@echo "  make publish      Single-file publish -> $(PUBLISH_DIR)/"
 	@echo "  make package      Portable zip + NSIS installer -> $(RELEASE_DIR)/"
+	@echo "  make upgrade      Publish, then stop/replace/restart production exe (Windows)"
 	@echo "  make verify       Check VERSION / TermDeck.csproj / CHANGELOG agree"
 	@echo "  make stop-app     Close a running host instance"
 	@echo "  make clean        Remove build output"
 	@echo ""
+	@echo "  upgrade target: $(UPGRADE_EXE)"
+	@echo "  make upgrade UPGRADE_ARGS=-DryRun    show what upgrade would do"
 	@echo "  CONFIG overrides the build configuration (default: Release)"
 
 stop-app:
@@ -83,6 +93,12 @@ publish: webui
 package: webui
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutputDir $(RELEASE_DIR) $(ARGS)
 	@echo "[ok] release -> $(RELEASE_DIR)"
+
+# Build a fresh single-file exe, then upgrade the production install in place:
+# stop current instance -> backup to <exe>.bak -> replace -> start.
+# Rolls back to the backup if the new exe fails to start.
+upgrade: publish
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/upgrade.ps1 -From "$(UPGRADE_FROM)" -To "$(UPGRADE_EXE)" $(UPGRADE_ARGS)
 
 verify:
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/verify-version.ps1 $(ARGS)
