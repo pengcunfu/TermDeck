@@ -16,27 +16,37 @@ const wsId = computed(() => workspaces.activeId)
 <template>
   <aside class="sidebar">
     <div class="sidebar-tabs">
-      <button class="sidebar-tab" :class="{ active: layout.sidebarTab === 'files' }" @click="layout.sidebarTab = 'files'">
-        文件
+      <button
+        class="sidebar-tab"
+        :class="{ active: layout.sidebarTab === 'files' }"
+        title="文件"
+        @click="layout.sidebarTab = 'files'"
+      >
+        <i class="codicon codicon-files"></i>
       </button>
-      <button class="sidebar-tab" :class="{ active: layout.sidebarTab === 'git' }" @click="layout.sidebarTab = 'git'">
-        Git
+      <button
+        class="sidebar-tab"
+        :class="{ active: layout.sidebarTab === 'git' }"
+        title="Git"
+        @click="layout.sidebarTab = 'git'"
+      >
+        <i class="codicon codicon-source-control"></i>
       </button>
       <button
         class="sidebar-tab"
         :class="{ active: layout.sidebarTab === 'sessions' }"
-        title="管理 VS Code 中的 Claude Code 会话"
+        title="会话（管理 VS Code 中的 Claude Code 会话）"
         @click="layout.sidebarTab = 'sessions'"
       >
-        会话
+        <i class="codicon codicon-comment-discussion"></i>
       </button>
       <button
         class="sidebar-tab"
         :class="{ active: layout.sidebarTab === 'makefile' }"
-        title="识别并执行 Makefile 中的命令"
+        title="Makefile（识别并执行 Makefile 中的命令）"
         @click="layout.sidebarTab = 'makefile'"
       >
-        Makefile
+        <i class="codicon codicon-tools"></i>
       </button>
     </div>
     <div class="sidebar-body">
@@ -71,38 +81,35 @@ const wsId = computed(() => workspaces.activeId)
 }
 .sidebar-tabs {
   display: flex;
-  height: 32px;
+  align-items: center;
+  height: 36px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-sidebar);
 }
 .sidebar-tab {
-  flex: 1 1 0;
-  min-width: 0;
+  width: 36px;
+  height: 28px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 16px;
   cursor: pointer;
-  position: relative;
-  letter-spacing: 0.3px;
+  border-radius: var(--radius);
+  margin: 0 2px;
+  flex-shrink: 0;
 }
 .sidebar-tab:hover {
   color: var(--text-dim);
+  background: var(--bg-hover);
 }
 .sidebar-tab.active {
   color: var(--text);
-}
-.sidebar-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 18%;
-  right: 18%;
-  bottom: -1px;
-  height: 2px;
-  background: var(--accent);
-  border-radius: 1px;
+  background: var(--bg-active);
 }
 .sidebar-body {
   flex: 1;

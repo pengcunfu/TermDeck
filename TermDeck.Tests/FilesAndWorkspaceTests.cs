@@ -22,6 +22,109 @@ public sealed class TempDir : IDisposable
     }
 }
 
+public class WorkspaceIconScannerTests
+{
+    private static byte[] Png(int width, int height)
+    {
+        byte[] bytes = new byte[24];
+        byte[] signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        signature.CopyTo(bytes, 0);
+        bytes[12] = (byte)'I';
+        bytes[13] = (byte)'H';
+        bytes[14] = (byte)'D';
+        bytes[15] = (byte)'R';
+        bytes[16] = (byte)(width >> 24);
+        bytes[17] = (byte)(width >> 16);
+        bytes[18] = (byte)(width >> 8);
+        bytes[19] = (byte)width;
+        bytes[20] = (byte)(height >> 24);
+        bytes[21] = (byte)(height >> 16);
+        bytes[22] = (byte)(height >> 8);
+        bytes[23] = (byte)height;
+        return bytes;
+    }
+
+    private static byte[] Ico(int width, int height)
+    {
+        byte[] bytes = new byte[22];
+        bytes[2] = 1;
+        bytes[4] = 1;
+        bytes[6] = (byte)width;
+        bytes[7] = (byte)height;
+        return bytes;
+    }
+
+    private static byte[] Svg(string attributes) =>
+        Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" {attributes}></svg>");
+
+    private static byte[] Jpeg(int width, int height) =>
+    [
+        0xFF, 0xD8,
+        0xFF, 0xC0, 0x00, 0x11, 0x08,
+        (byte)(height >> 8), (byte)height,
+        (byte)(width >> 8), (byte)width,
+        0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+        0xFF, 0xD9,
+    ];
+
+    [Fact]
+    public void Scan_FindsImagesAndSkipsDependencyDirs()
+    {
+        using var tmp = new TempDir();
+        Directory.CreateDirectory(Path.Combine(tmp.Path, "assets", "icons"));
+        Directory.CreateDirectory(Path.Combine(tmp.Path, "node_modules", "pkg"));
+        Directory.CreateDirectory(Path.Combine(tmp.Path, ".git"));
+        Directory.CreateDirectory(Path.Combine(tmp.Path, "dist"));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "logo.png"), Png(32, 32));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "assets", "icons", "app.svg"), Svg("width=\"24\" height=\"24\""));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "favicon.ico"), Ico(16, 16));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "node_modules", "pkg", "x.png"), Png(32, 32));
+        File.WriteAllBytes(Path.Combine(tmp.Path, ".git", "y.png"), Png(32, 32));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "dist", "z.png"), Png(32, 32));
+        File.WriteAllText(Path.Combine(tmp.Path, "readme.md"), "x");
+
+        WorkspaceIconScanResult result = WorkspaceIconScanner.Scan(tmp.Path);
+
+        Assert.False(result.Truncated);
+        Assert.Equal(
+            ["favicon.ico", "logo.png", "assets/icons/app.svg"],
+            result.Icons.Select(i => i.Path).ToArray());
+    }
+
+    [Fact]
+    public void Scan_RejectsNonSquareImages()
+    {
+        using var tmp = new TempDir();
+        File.WriteAllBytes(Path.Combine(tmp.Path, "wide.png"), Png(64, 32));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "tall.ico"), Ico(16, 32));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "wide.svg"), Svg("width=\"120\" height=\"60\""));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "viewbox.svg"), Svg("viewBox=\"0 0 48 32\""));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "viewbox-square.svg"), Svg("viewBox=\"0 0 48 48\""));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "square.png"), Png(64, 64));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "square.jpg"), Jpeg(48, 48));
+        File.WriteAllBytes(Path.Combine(tmp.Path, "wide.jpg"), Jpeg(48, 24));
+
+        WorkspaceIconScanResult result = WorkspaceIconScanner.Scan(tmp.Path);
+
+        Assert.Equal(
+            ["square.jpg", "square.png", "viewbox-square.svg"],
+            result.Icons.Select(i => i.Path).ToArray());
+    }
+
+    [Fact]
+    public void Scan_RespectsMaxResults()
+    {
+        using var tmp = new TempDir();
+        for (int i = 0; i < 5; i++)
+            File.WriteAllBytes(Path.Combine(tmp.Path, $"icon{i}.png"), Png(16, 16));
+
+        WorkspaceIconScanResult result = WorkspaceIconScanner.Scan(tmp.Path, maxResults: 3);
+
+        Assert.True(result.Truncated);
+        Assert.Equal(3, result.Icons.Count);
+    }
+}
+
 public class WorkspaceFileServiceTests
 {
     [Theory]

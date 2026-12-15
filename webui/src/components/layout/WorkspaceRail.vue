@@ -7,7 +7,7 @@ import { useWorkspacesStore } from '@/stores/workspaces'
 import { useTerminalsStore } from '@/stores/terminals'
 import { useFilesStore } from '@/stores/files'
 import { useGitStore } from '@/stores/git'
-import type { Workspace } from '@/bridge/contracts'
+import type { Workspace, WorkspaceIconCandidate } from '@/bridge/contracts'
 
 const workspaces = useWorkspacesStore()
 const terminals = useTerminalsStore()
@@ -77,12 +77,6 @@ const hoverClaudeState = computed(() =>
   hoverWs.value ? terminals.workspaceClaudeState(hoverWs.value.id) : undefined,
 )
 
-const iconPresets = [
-  '🚀', '💻', '🧩', '📦', '🛠️', '🎨', '📝', '📚',
-  '🐛', '🔧', '⚙️', '🌐', '🗄️', '🧪', '📊', '🔍',
-  '💡', '🧠', '🏠', '⭐', '🔥', '🌱', '🎮', '📱',
-  '🖥️', '🔒', '☁️', '🧰', '📁', '🎯', '🧭', '⚡',
-]
 const colorPresets = [
   '#4c8dff', '#3fb950', '#d29922', '#a371f7',
   '#f778ba', '#39c5cf', '#f85149', '#e3853a',
@@ -124,12 +118,18 @@ function normalizeIcon(raw: string): string {
   return Array.from(trimmed).slice(0, 4).join('')
 }
 
-const customIconText = computed({
-  get: () => (isImageIcon(iconEditor.icon) ? '' : iconEditor.icon),
-  set: (value: string) => {
-    iconEditor.icon = value
-  },
+const iconScan = reactive({
+  loading: false,
+  icons: [] as WorkspaceIconCandidate[],
+  truncated: false,
+  error: '',
+  selectedPath: '',
 })
+let iconScanSeq = 0
+
+function workspaceIconPreviewUrl(path: string): string {
+  return `https://files.local/get?workspaceId=${encodeURIComponent(iconEditor.workspaceId)}&path=${encodeURIComponent(path)}`
+}
 
 function clearHoverTimer() {
   if (hoverTimer !== null) {
@@ -347,6 +347,30 @@ function openIconEditor() {
   iconEditor.color = ws.color || '#4c8dff'
   iconEditor.pendingImage = ''
   iconEditor.visible = true
+  iconScan.icons = []
+  iconScan.truncated = false
+  iconScan.error = ''
+  iconScan.selectedPath = ''
+  void scanWorkspaceIcons(ws.id)
+}
+
+async function scanWorkspaceIcons(workspaceId: string) {
+  const seq = ++iconScanSeq
+  iconScan.loading = true
+  iconScan.error = ''
+  try {
+    const res = await rpc.invoke('workspace.scanIcons', { workspaceId })
+    if (seq !== iconScanSeq) return
+    iconScan.icons = res.icons || []
+    iconScan.truncated = !!res.truncated
+  } catch (error) {
+    if (seq !== iconScanSeq) return
+    iconScan.icons = []
+    iconScan.truncated = false
+    iconScan.error = error instanceof Error ? error.message : String(error)
+  } finally {
+    if (seq === iconScanSeq) iconScan.loading = false
+  }
 }
 
 async function discardPendingImage() {
@@ -363,16 +387,46 @@ async function pickIconImage() {
   iconEditor.picking = true
   try {
     // 原生文件对话框是阻塞交互，用户可能停留任意长时间，不能走默认 RPC 超时
-    const res = await rpc.invoke('workspace.pickIcon', undefined, { timeoutMs: 0 })
+    const res = await rpc.invoke(
+      'workspace.pickIcon',
+      { workspaceId: iconEditor.workspaceId },
+      { timeoutMs: 0 },
+    )
     if (!res.icon) return
     await discardPendingImage()
     iconEditor.pendingImage = res.icon
     iconEditor.icon = res.icon
+    iconScan.selectedPath = ''
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
   } finally {
     iconEditor.picking = false
   }
+}
+
+async function selectScannedIcon(item: WorkspaceIconCandidate) {
+  if (iconEditor.picking) return
+  iconEditor.picking = true
+  try {
+    const res = await rpc.invoke('workspace.importIcon', {
+      workspaceId: iconEditor.workspaceId,
+      path: item.path,
+    })
+    if (!res.icon) return
+    await discardPendingImage()
+    iconEditor.pendingImage = res.icon
+    iconEditor.icon = res.icon
+    iconScan.selectedPath = item.path
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    iconEditor.picking = false
+  }
+}
+
+function clearIcon() {
+  iconEditor.icon = ''
+  iconScan.selectedPath = ''
 }
 
 async function saveIcon() {
@@ -573,34 +627,41 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="editor-label">选择图标</div>
-        <div class="icon-grid">
-          <button
-            v-for="item in iconPresets"
-            :key="item"
-            type="button"
-            class="icon-cell"
-            :class="{ selected: normalizeIcon(iconEditor.icon) === item }"
-            @click="iconEditor.icon = item"
-          >
-            {{ item }}
-          </button>
-        </div>
-        <div class="icon-custom-row">
-          <input
-            v-model="customIconText"
-            class="icon-input"
-            type="text"
-            maxlength="16"
-            placeholder="自定义 emoji 或短文字"
-            @keyup.enter="saveIcon"
-          />
-          <button type="button" class="ghost-btn" @click="iconEditor.icon = ''">使用首字母</button>
+        <div class="editor-label">工作空间图标</div>
+        <div class="icon-scan-box">
+          <div v-if="iconScan.loading" class="icon-scan-state">正在扫描工作空间图标…</div>
+          <div v-else-if="iconScan.error" class="icon-scan-state error">{{ iconScan.error }}</div>
+          <div v-else-if="!iconScan.icons.length" class="icon-scan-state">
+            工作空间下没有找到 png、jpg、ico、svg 图标
+          </div>
+          <div v-else class="icon-scan-grid">
+            <button
+              v-for="item in iconScan.icons"
+              :key="item.path"
+              type="button"
+              class="icon-scan-cell"
+              :class="{ selected: iconScan.selectedPath === item.path }"
+              :title="item.path"
+              :disabled="iconEditor.picking"
+              @click="selectScannedIcon(item)"
+            >
+              <img
+                :src="workspaceIconPreviewUrl(item.path)"
+                alt=""
+                loading="lazy"
+                draggable="false"
+              />
+            </button>
+          </div>
+          <div v-if="iconScan.truncated" class="icon-scan-hint">
+            图标较多，仅显示前 {{ iconScan.icons.length }} 个，可用「选择图片…」手动查找
+          </div>
         </div>
         <div class="icon-image-row">
           <button type="button" class="ghost-btn" :disabled="iconEditor.picking" @click="pickIconImage">
             {{ iconEditor.picking ? '选择中…' : '选择图片…' }}
           </button>
+          <button type="button" class="ghost-btn" @click="clearIcon">使用首字母</button>
           <span class="icon-image-hint">
             {{
               isImageIcon(iconEditor.icon)
@@ -957,50 +1018,63 @@ onBeforeUnmount(() => {
   color: var(--text-dim);
   margin-top: 2px;
 }
-.icon-grid {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 4px;
+.icon-scan-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-panel-2);
+  padding: 6px;
 }
-.icon-cell {
+.icon-scan-state {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.icon-scan-state.error {
+  color: var(--red-text);
+}
+.icon-scan-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.icon-scan-cell {
   width: 100%;
   aspect-ratio: 1;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
-  font-size: 17px;
-  line-height: 1;
+  padding: 6px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
 }
-.icon-cell:hover {
+.icon-scan-cell img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+.icon-scan-cell:hover {
   background: var(--bg-hover);
 }
-.icon-cell.selected {
+.icon-scan-cell.selected {
   background: var(--accent-soft);
   border-color: var(--accent);
 }
-.icon-custom-row {
-  display: flex;
-  gap: 8px;
+.icon-scan-cell:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
-.icon-input {
-  flex: 1;
-  min-width: 0;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-input, var(--bg-panel-2));
-  color: var(--text);
-  font-size: 12.5px;
-  outline: none;
-}
-.icon-input:focus {
-  border-color: var(--accent);
+.icon-scan-hint {
+  margin-top: 4px;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--text-dim);
 }
 .ghost-btn {
   height: 30px;

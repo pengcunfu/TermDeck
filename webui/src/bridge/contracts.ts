@@ -19,6 +19,11 @@ export interface Workspace {
   lastOpenedAt?: string
 }
 
+export interface WorkspaceIconCandidate {
+  path: string
+  name: string
+}
+
 export interface TerminalSessionInfo {
   sessionId: string
   workspaceId: string
@@ -186,7 +191,15 @@ export interface Api {
     params: { id: string; name?: string; color?: string; icon?: string; shellId?: string; startupCommand?: string }
     result: Workspace
   }
-  'workspace.pickIcon': { params?: undefined; result: { icon?: string } }
+  'workspace.pickIcon': { params?: { workspaceId?: string }; result: { icon?: string } }
+  'workspace.scanIcons': {
+    params: { workspaceId: string }
+    result: { icons: WorkspaceIconCandidate[]; truncated: boolean }
+  }
+  'workspace.importIcon': {
+    params: { workspaceId: string; path: string }
+    result: { icon?: string }
+  }
   'workspace.discardIcon': { params: { icon: string }; result: { ok: boolean } }
   'workspace.remove': { params: { id: string }; result: { ok: boolean } }
   'workspace.reorder': { params: { ids: string[] }; result: { workspaces: Workspace[] } }

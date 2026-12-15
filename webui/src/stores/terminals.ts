@@ -3,6 +3,7 @@ import { ElNotification } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { base64ToBytes } from '@/utils/base64'
 import type { TerminalSessionInfo } from '@/bridge/contracts'
+import { isClaudeCommand } from '@/utils/claude'
 import { useWorkspacesStore } from './workspaces'
 
 export type ClaudeState = 'running' | 'attention' | 'done'
@@ -157,11 +158,14 @@ function serializeNode(node: PaneNode): SerializedNode {
 
 function deserializeNode(node: SerializedNode): PaneNode {
   if (node.type === 'leaf') {
+    // 应用重启后不恢复普通命令行：避免 make 目标、启动命令等被再次执行。
+    // Claude 终端例外：保留命令以便用 --resume 接回原会话，不会重复执行。
+    const command = isClaudeCommand(node.command) ? node.command : undefined
     return makeLeaf({
       shellId: node.shellId,
-      command: node.command,
+      command,
       title: node.title,
-      claudeSessionId: node.claudeSessionId,
+      claudeSessionId: command ? node.claudeSessionId : undefined,
       restored: true,
     })
   }

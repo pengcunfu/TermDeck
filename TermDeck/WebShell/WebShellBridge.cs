@@ -12,6 +12,7 @@ using TermDeck.Core.Services;
 using TermDeck.Core.Terminal.Models;
 using TermDeck.Core.Terminal.Services;
 using TermDeck.Core.Workspaces.Models;
+using TermDeck.Core.Workspaces.Services;
 using Microsoft.Web.WebView2.Core;
 
 namespace TermDeck.Host.WebShell;
@@ -310,6 +311,21 @@ internal sealed class WebShellBridge : IDisposable
                 return CoreServices.Workspaces.Update(workspace);
             }
 
+            case "workspace.scanIcons":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                return WorkspaceIconScanner.Scan(root);
+            }
+
+            case "workspace.importIcon":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string relativePath = GetString(parameters, "path") ?? "";
+                string full = WorkspaceFileService.ResolvePath(root, relativePath);
+                string icon = CoreServices.Workspaces.ImportIcon(full);
+                return new { icon = (string?)icon };
+            }
+
             case "workspace.pickIcon":
             {
                 if (_iconPickerOpen)
@@ -323,6 +339,12 @@ internal sealed class WebShellBridge : IDisposable
                         Multiselect = false,
                         Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.ico;*.svg)|*.png;*.jpg;*.jpeg;*.ico;*.svg",
                     };
+                    string workspaceId = GetString(parameters, "workspaceId") ?? "";
+                    Workspace? workspace = string.IsNullOrEmpty(workspaceId)
+                        ? null
+                        : CoreServices.Workspaces.Get(workspaceId);
+                    if (workspace is not null && Directory.Exists(workspace.Path))
+                        dialog.InitialDirectory = workspace.Path;
                     if (dialog.ShowDialog(_window) != true)
                         return new { icon = (string?)null };
                     string icon = CoreServices.Workspaces.ImportIcon(dialog.FileName);
