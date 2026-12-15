@@ -205,7 +205,6 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
         @dragend="onDragEnd"
       >
         <span class="avatar" :style="{ background: ws.color || '#4c8dff' }">{{ initial(ws.name) }}</span>
-        <span v-if="ws.id === workspaces.activeId" class="active-bar"></span>
       </div>
     </div>
     <button class="add-btn" title="添加项目文件夹" @click="addWorkspace">
@@ -294,15 +293,6 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
 .ws-item.active .avatar {
   opacity: 1;
   box-shadow: 0 0 0 2px var(--bg-activity), 0 0 0 3.5px var(--accent);
-}
-.active-bar {
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--accent);
 }
 .add-btn {
   width: 34px;
