@@ -356,6 +356,9 @@ internal sealed class WebShellBridge : IDisposable
                 ExternalLauncher.Open(GetString(parameters, "target") ?? "");
                 return new { ok = true };
 
+            case "system.clipboardHasImage":
+                return new { hasImage = ClipboardContainsImage() };
+
             // ---------------- files ----------------
 
             case "files.list":
@@ -584,6 +587,19 @@ internal sealed class WebShellBridge : IDisposable
         if (!allowed || !Directory.Exists(full))
             throw new InvalidOperationException("仓库路径不在任何工作空间内");
         return full;
+    }
+
+    private static bool ClipboardContainsImage()
+    {
+        try
+        {
+            return Clipboard.ContainsImage();
+        }
+        catch
+        {
+            // 剪贴板被其他进程占用时按无图片处理
+            return false;
+        }
     }
 
     private static string? GetString(JsonElement? parameters, string name)

@@ -11,7 +11,7 @@ import { useWorkspacesStore } from '@/stores/workspaces'
 import { utf8ToBase64 } from '@/utils/base64'
 import { useLayoutStore } from '@/stores/layout'
 import { xtermTheme } from '@/utils/theme'
-import { prepareClaudeCommand } from '@/utils/claude'
+import { isClaudeCommand, prepareClaudeCommand } from '@/utils/claude'
 import { createTerminalLinkProvider } from '@/utils/terminalLinks'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 
@@ -66,6 +66,7 @@ function initTerminal() {
   term.loadAddon(fitAddon)
   term.registerLinkProvider(createTerminalLinkProvider(term, openTarget))
   term.open(host.value)
+  setupCompositionFix(term)
 
   try {
     webglAddon = new WebglAddon()
@@ -92,12 +93,7 @@ function initTerminal() {
       return false
     }
     if (event.ctrlKey && event.shiftKey && event.code === 'KeyV') {
-      void navigator.clipboard
-        .readText()
-        .then((text) => {
-          if (text) term?.paste(text)
-        })
-        .catch(() => {})
+      void pasteFromClipboard()
       return false
     }
     return true
@@ -105,6 +101,34 @@ function initTerminal() {
 
   resizeObserver = new ResizeObserver(() => scheduleFit())
   resizeObserver.observe(host.value)
+}
+
+// xterm 的 IME 组合串（composition-view）默认 nowrap 且定位在光标处，
+// 长句会向右溢出屏幕且不换行：这里允许换行，并在接近右缘时按剩余空间收窄
+function setupCompositionFix(t: Terminal) {
+  const textarea = t.textarea
+  if (!textarea) return
+  const getView = () => host.value?.querySelector<HTMLElement>('.composition-view') ?? null
+  const clamp = () => {
+    const view = getView()
+    const hostEl = host.value
+    if (!view || !hostEl) return
+    view.style.maxWidth = ''
+    const hostRect = hostEl.getBoundingClientRect()
+    const viewRect = view.getBoundingClientRect()
+    const rightLimit = hostRect.right - 4
+    if (viewRect.right > rightLimit) {
+      const avail = rightLimit - viewRect.left
+      if (avail > 60) view.style.maxWidth = `${avail}px`
+    }
+  }
+  const scheduleClamp = () => requestAnimationFrame(clamp)
+  textarea.addEventListener('compositionstart', scheduleClamp)
+  textarea.addEventListener('compositionupdate', scheduleClamp)
+  textarea.addEventListener('compositionend', () => {
+    const view = getView()
+    if (view) view.style.maxWidth = ''
+  })
 }
 
 function openTarget(target: string) {
@@ -233,14 +257,38 @@ function copySelection() {
   term?.focus()
 }
 
+/** 当前终端是否运行 Claude Code（启动命令是 claude，或已绑定 Claude 会话）。 */
+function isClaudePane(): boolean {
+  return !!props.leaf.claudeSessionId || isClaudeCommand(props.leaf.command)
+}
+
+/** 剪贴板里有图片时，Claude Code 用 Alt+V 粘贴图片；否则按文本粘贴。 */
+async function pasteFromClipboard() {
+  term?.focus()
+  let text = ''
+  try {
+    text = await navigator.clipboard.readText()
+  } catch {
+    text = ''
+  }
+  if (text) {
+    term?.paste(text)
+    return
+  }
+  if (isClaudePane()) {
+    const hasImage = await rpc
+      .invoke('system.clipboardHasImage')
+      .then((result) => result.hasImage)
+      .catch(() => false)
+    if (hasImage) {
+      // Alt+V 在 xterm 中对应 ESC 前缀 + v，Claude Code 借此读取剪贴板图片
+      term?.input('\x1bv', true)
+    }
+  }
+}
+
 function pasteClipboard() {
-  void navigator.clipboard
-    .readText()
-    .then((text) => {
-      if (text) term?.paste(text)
-      term?.focus()
-    })
-    .catch(() => {})
+  void pasteFromClipboard()
 }
 
 function selectAll() {
@@ -425,10 +473,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   background: var(--terminal-bg);
-  border: 1px solid transparent;
-}
-.term-pane.focused {
-  border-color: var(--accent-border);
+  border: none;
 }
 .term-pane.drag-over {
   border-color: var(--accent);
@@ -502,6 +547,12 @@ onBeforeUnmount(() => {
 }
 .term-host :deep(.xterm) {
   height: 100%;
+}
+/* IME 组合串允许换行（覆盖 xterm 默认的 nowrap） */
+.term-host :deep(.composition-view) {
+  white-space: pre-wrap;
+  word-break: break-all;
+  line-height: 1.25;
 }
 .term-pending {
   position: absolute;

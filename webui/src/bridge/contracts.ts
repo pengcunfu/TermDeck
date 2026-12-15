@@ -146,6 +146,7 @@ export interface Api {
   'window.drag': { params?: undefined; result: { ok: boolean } }
   'window.resize': { params: { edge: 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se' }; result: { ok: boolean } }
   'system.openExternal': { params: { target: string }; result: { ok: boolean } }
+  'system.clipboardHasImage': { params?: undefined; result: { hasImage: boolean } }
 
   'workspace.list': { params?: undefined; result: { workspaces: Workspace[]; shells: ShellInfo[] } }
   'workspace.pickFolder': { params?: undefined; result: { path?: string } }
