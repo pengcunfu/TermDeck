@@ -17,6 +17,7 @@ public static class CoreServices
     public static FileWatcherService Watchers { get; private set; } = null!;
     public static GitService Git { get; private set; } = null!;
     public static SessionStore Session { get; private set; } = null!;
+    public static WindowStateStore WindowStates { get; private set; } = null!;
     public static ClaudeSessionService ClaudeSessions { get; private set; } = null!;
     public static MakefileService Makefiles { get; private set; } = null!;
 
@@ -30,6 +31,7 @@ public static class CoreServices
         Watchers = new FileWatcherService();
         Git = new GitService();
         Session = new SessionStore();
+        WindowStates = new WindowStateStore();
         ClaudeSessions = new ClaudeSessionService();
         Makefiles = new MakefileService();
     }

@@ -28,6 +28,8 @@ public static class AppPaths
 
     public static string SessionFile => Path.Combine(UserDataDirectory, "session.json");
 
+    public static string WindowStateFile => Path.Combine(UserDataDirectory, "window.json");
+
     public static string LogDirectory => Path.Combine(LocalDataDirectory, "logs");
 
     public static void EnsureDirectories()

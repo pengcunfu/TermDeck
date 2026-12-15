@@ -5,7 +5,10 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using TermDeck.Core;
+using TermDeck.Core.Session;
+using TermDeck.Core.Services;
 using TermDeck.Host.Infrastructure;
 using TermDeck.Host.WebView;
 using Microsoft.Web.WebView2.Core;
@@ -26,6 +29,8 @@ public partial class WebShellWindow : Window
     private bool _environmentHeld;
     private bool _allowClose;
     private string? _lastFailure;
+    private bool _restoreMaximized;
+    private DispatcherTimer? _saveStateTimer;
 
     private const uint FlashAll = 0x00000003;
     private const uint FlashTimerNoForeground = 0x0000000C;
@@ -51,15 +56,97 @@ public partial class WebShellWindow : Window
         BrowserHost.Children.Add(_browser);
 
         SourceInitialized += (_, _) => FramelessWindowFrame.Apply(this);
-        StateChanged += (_, _) => PostWindowState();
+        StateChanged += (_, _) =>
+        {
+            PostWindowState();
+            ScheduleSaveWindowState();
+        };
         Activated += (_, _) => StopTaskbarFlash();
 
         // 无边框窗口去掉系统标题栏后，WindowStartupLocation 的居中会包含不存在的标题栏
-        // 高度，导致窗口偏下；这里按工作区手动居中。
+        // 高度，导致窗口偏下；这里按工作区手动居中，有上次窗口状态时恢复上次位置与尺寸。
         WindowStartupLocation = WindowStartupLocation.Manual;
+        RestoreOrCenter();
+
+        LocationChanged += (_, _) => ScheduleSaveWindowState();
+        SizeChanged += (_, _) => ScheduleSaveWindowState();
+    }
+
+    private void RestoreOrCenter()
+    {
+        WindowPlacement? saved = CoreServices.WindowStates.Load();
+        if (saved is not null && IsPlacementVisible(saved))
+        {
+            Width = Math.Max(MinWidth, saved.Width);
+            Height = Math.Max(MinHeight, saved.Height);
+            Left = saved.Left;
+            Top = saved.Top;
+            _restoreMaximized = saved.Maximized;
+            return;
+        }
+
         var area = SystemParameters.WorkArea;
         Left = area.Left + Math.Max(0, (area.Width - Width) / 2);
         Top = area.Top + Math.Max(0, (area.Height - Height) / 2);
+    }
+
+    /// <summary>上次窗口所在显示器可能已断开：标题栏至少要有一部分落在虚拟屏幕内。</summary>
+    private static bool IsPlacementVisible(WindowPlacement placement)
+    {
+        double virtualLeft = SystemParameters.VirtualScreenLeft;
+        double virtualTop = SystemParameters.VirtualScreenTop;
+        double virtualRight = virtualLeft + SystemParameters.VirtualScreenWidth;
+        double virtualBottom = virtualTop + SystemParameters.VirtualScreenHeight;
+        double right = placement.Left + placement.Width;
+        double bottom = placement.Top + placement.Height;
+
+        return right > virtualLeft + 80
+            && placement.Left < virtualRight - 80
+            && bottom > virtualTop + 60
+            && placement.Top < virtualBottom - 40;
+    }
+
+    private void ScheduleSaveWindowState()
+    {
+        if (_saveStateTimer is null)
+        {
+            _saveStateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            _saveStateTimer.Tick += (_, _) =>
+            {
+                _saveStateTimer?.Stop();
+                SaveWindowState();
+            };
+        }
+        _saveStateTimer.Stop();
+        _saveStateTimer.Start();
+    }
+
+    private void SaveWindowState()
+    {
+        try
+        {
+            WindowState state = WindowState;
+            if (state == WindowState.Minimized)
+                return;
+
+            // 最大化时 Left/Top/Width/Height 是最大化后的值，还原尺寸要从 RestoreBounds 取。
+            Rect bounds = state == WindowState.Normal
+                ? new Rect(Left, Top, Width, Height)
+                : RestoreBounds;
+            if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0)
+                return;
+
+            CoreServices.WindowStates.Save(new WindowPlacement(
+                bounds.Left,
+                bounds.Top,
+                bounds.Width,
+                bounds.Height,
+                state == WindowState.Maximized));
+        }
+        catch
+        {
+            // 窗口状态保存失败不影响关闭流程
+        }
     }
 
     public event EventHandler? BridgeReady;
@@ -335,11 +422,18 @@ public partial class WebShellWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_restoreMaximized)
+        {
+            _restoreMaximized = false;
+            WindowState = WindowState.Maximized;
+        }
         _ = InitializeAsync();
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _saveStateTimer?.Stop();
+        SaveWindowState();
         if (_allowClose)
             return;
         _allowClose = true;
