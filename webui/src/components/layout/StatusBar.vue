@@ -58,7 +58,7 @@ const gitSummary = computed(() => {
 .statusbar {
   height: var(--statusbar-h);
   background: var(--statusbar-bg);
-  border-top: 1px solid transparent;
+  border-top: 1px solid var(--statusbar-border);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -82,7 +82,7 @@ const gitSummary = computed(() => {
   flex-shrink: 0;
 }
 .sb-btn:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--statusbar-hover);
 }
 .spacer {
   flex: 1;
@@ -95,7 +95,7 @@ const gitSummary = computed(() => {
 }
 .path {
   max-width: 46vw;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--statusbar-fg-strong);
 }
 .link {
   border: none;
@@ -108,10 +108,10 @@ const gitSummary = computed(() => {
   font-family: inherit;
 }
 .link:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--statusbar-hover);
 }
 .muted {
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--statusbar-fg);
 }
 .branch-icon {
   color: inherit;

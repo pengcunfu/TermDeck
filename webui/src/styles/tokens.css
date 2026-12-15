@@ -35,8 +35,11 @@
   --accent-border: rgba(0, 127, 212, 0.55);
   --focus: #007fd4;
   --on-accent: #ffffff;
-  --statusbar-bg: #007acc;
-  --statusbar-fg: #ffffff;
+  --statusbar-bg: var(--bg-panel-2);
+  --statusbar-fg: var(--text-dim);
+  --statusbar-fg-strong: var(--text);
+  --statusbar-hover: rgba(255, 255, 255, 0.1);
+  --statusbar-border: var(--border-subtle);
   --green: #73c991;
   --red: #f14c4c;
   --red-text: #f48771;
@@ -99,8 +102,11 @@ html[data-theme='light'] {
   --accent-border: rgba(0, 95, 184, 0.65);
   --focus: #005fb8;
   --on-accent: #ffffff;
-  --statusbar-bg: #005a9e;
-  --statusbar-fg: #ffffff;
+  --statusbar-bg: var(--bg-panel-2);
+  --statusbar-fg: var(--text-muted);
+  --statusbar-fg-strong: var(--text-dim);
+  --statusbar-hover: rgba(0, 0, 0, 0.08);
+  --statusbar-border: var(--border-subtle);
   --green: #146c2e;
   --red: #b3261e;
   --red-text: #8a1c14;
