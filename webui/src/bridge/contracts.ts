@@ -174,7 +174,7 @@ export interface Api {
   'app.info': { params?: undefined; result: AppInfo }
   'window.minimize': { params?: undefined; result: { ok: boolean } }
   'window.toggleMaximize': { params?: undefined; result: { maximized: boolean } }
-  'window.close': { params?: undefined; result: { ok: boolean } }
+  'window.close': { params?: { force?: boolean }; result: { ok: boolean } }
   'window.drag': { params?: undefined; result: { ok: boolean } }
   'window.resize': { params: { edge: 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se' }; result: { ok: boolean } }
   'window.notify': {
@@ -300,11 +300,14 @@ export interface EventMap {
   'terminal.exit': { sessionId: string; exitCode: number }
   'claude.status': {
     sessionId: string
-    state: 'running' | 'attention' | 'done' | 'clear'
+    state: 'running' | 'attention' | 'done' | 'clear' | 'session'
     message?: string
     notificationType?: string
     timestamp?: number
+    /** Claude Code 真实会话 id（来自 hooks 载荷），用于持久化后续接。 */
+    claudeSessionId?: string
   }
   'files.changed': { workspaceId: string; dirs: string[]; full: boolean; git: boolean }
   'window.stateChanged': { state: string; maximized: boolean }
+  'window.closeRequested': { runningCount: number }
 }

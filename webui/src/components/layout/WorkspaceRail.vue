@@ -7,12 +7,14 @@ import { useWorkspacesStore } from '@/stores/workspaces'
 import { useTerminalsStore } from '@/stores/terminals'
 import { useFilesStore } from '@/stores/files'
 import { useGitStore } from '@/stores/git'
+import { useLayoutStore } from '@/stores/layout'
 import type { Workspace, WorkspaceIconCandidate } from '@/bridge/contracts'
 
 const workspaces = useWorkspacesStore()
 const terminals = useTerminalsStore()
 const files = useFilesStore()
 const git = useGitStore()
+const layout = useLayoutStore()
 
 const railListRef = ref<HTMLElement | null>(null)
 const rowsPerColumn = ref(1)
@@ -21,11 +23,20 @@ let listResizeObserver: ResizeObserver | null = null
 const ITEM_SIZE = 40
 const ITEM_GAP = 8
 const RAIL_PADDING_X = 6
+// 列表布局：固定宽度，行内是 16px 小图标 + 项目名
+const ITEM_SIZE_LIST = 26
+const ITEM_GAP_LIST = 2
+const RAIL_LIST_WIDTH = 170
+
+const listMode = computed(() => layout.workspaceRailMode === 'list')
 
 const columnCount = computed(() =>
-  Math.max(1, Math.ceil(workspaces.workspaces.length / Math.max(1, rowsPerColumn.value))),
+  listMode.value
+    ? 1
+    : Math.max(1, Math.ceil(workspaces.workspaces.length / Math.max(1, rowsPerColumn.value))),
 )
 const railWidth = computed(() => {
+  if (listMode.value) return RAIL_LIST_WIDTH
   const columns = columnCount.value
   return Math.max(
     ITEM_SIZE + RAIL_PADDING_X * 2 + 1,
@@ -36,6 +47,10 @@ const railWidth = computed(() => {
 function measureRows() {
   const el = railListRef.value
   if (!el) return
+  if (listMode.value) {
+    rowsPerColumn.value = 1
+    return
+  }
   const height = el.clientHeight
   const rows = Math.max(1, Math.floor((height + ITEM_GAP) / (ITEM_SIZE + ITEM_GAP)))
   rowsPerColumn.value = rows
@@ -519,11 +534,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside class="rail" :style="{ width: railWidth + 'px' }">
+  <aside class="rail" :class="{ list: listMode }" :style="{ width: railWidth + 'px' }">
     <div
       ref="railListRef"
       class="rail-list"
-      :style="{ gridTemplateRows: `repeat(${rowsPerColumn}, ${ITEM_SIZE}px)` }"
+      :style="listMode ? undefined : { gridTemplateRows: `repeat(${rowsPerColumn}, ${ITEM_SIZE}px)` }"
       @dragover="onListDragOver"
       @drop.prevent="onDrop"
     >
@@ -568,6 +583,7 @@ onBeforeUnmount(() => {
           />
           <template v-else>{{ ws.icon || initial(ws.name) }}</template>
         </span>
+        <span v-if="listMode" class="ws-name">{{ ws.name }}</span>
         <span
           v-if="terminals.workspaceClaudeState(ws.id)"
           class="ws-claude-badge"
@@ -578,6 +594,24 @@ onBeforeUnmount(() => {
         </span>
       </div>
     </div>
+    <button
+      class="mode-btn"
+      :title="listMode ? '切换为图标布局' : '切换为列表布局'"
+      @click="layout.toggleWorkspaceRailMode()"
+    >
+      <svg v-if="listMode" width="16" height="16" viewBox="0 0 16 16">
+        <rect x="2" y="2" width="5" height="5" rx="1" fill="currentColor" />
+        <rect x="9" y="2" width="5" height="5" rx="1" fill="currentColor" />
+        <rect x="2" y="9" width="5" height="5" rx="1" fill="currentColor" />
+        <rect x="9" y="9" width="5" height="5" rx="1" fill="currentColor" />
+      </svg>
+      <svg v-else width="16" height="16" viewBox="0 0 16 16">
+        <rect x="2" y="3" width="3" height="3" rx="1" fill="currentColor" />
+        <rect x="7" y="3.5" width="7" height="2" rx="1" fill="currentColor" />
+        <rect x="2" y="9" width="3" height="3" rx="1" fill="currentColor" />
+        <rect x="7" y="9.5" width="7" height="2" rx="1" fill="currentColor" />
+      </svg>
+    </button>
     <button class="add-btn" title="添加项目文件夹" @click="addWorkspace">
       <svg width="16" height="16" viewBox="0 0 16 16">
         <path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
@@ -939,6 +973,93 @@ onBeforeUnmount(() => {
   color: var(--accent-hover);
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.mode-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.mode-btn:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+/* 列表布局：16px 小图标 + 项目名称 */
+.rail.list .rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.rail.list .ws-item {
+  width: 100%;
+  height: 26px;
+  border-radius: 6px;
+  padding: 0 7px;
+  box-sizing: border-box;
+  justify-content: flex-start;
+  gap: 8px;
+}
+.rail.list .ws-item:hover .avatar {
+  transform: none;
+  box-shadow: none;
+}
+.rail.list .avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 9px;
+  opacity: 1;
+  flex-shrink: 0;
+}
+.rail.list .avatar.emoji {
+  font-size: 11px;
+}
+.rail.list .avatar.image {
+  padding: 1px;
+}
+.rail.list .avatar-img {
+  border-radius: 3px;
+}
+.rail.list .ws-item.active .avatar {
+  box-shadow: none;
+}
+.rail.list .ws-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.rail.list .ws-item.active {
+  background: var(--accent-soft);
+}
+.rail.list .ws-item.active .ws-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+.rail.list .ws-claude-badge {
+  position: static;
+  flex-shrink: 0;
+}
+.rail.list .ws-item.drop-before::before,
+.rail.list .ws-item.drop-after::after {
+  left: 3px;
+  right: 3px;
 }
 .ctx-menu {
   position: fixed;

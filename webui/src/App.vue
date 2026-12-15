@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { useAppStore } from '@/stores/app'
 import { useWorkspacesStore } from '@/stores/workspaces'
@@ -127,6 +127,28 @@ function onGlobalKeyDown(event: KeyboardEvent) {
 
 let saveWatcherReady = false
 let disposeWindowResize: (() => void) | null = null
+let closePromptOpen = false
+
+async function onCloseRequested(payload: { runningCount: number }) {
+  if (closePromptOpen) return
+  closePromptOpen = true
+  try {
+    await ElMessageBox.confirm(
+      `当前有 ${payload.runningCount} 个终端正在运行，关闭后这些终端进程将被终止。确定要关闭吗？`,
+      '确认关闭',
+      {
+        confirmButtonText: '关闭',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    await rpc.invoke('window.close', { force: true })
+  } catch {
+    // 用户取消关闭
+  } finally {
+    closePromptOpen = false
+  }
+}
 
 function onWindowFocus() {
   if (workspaces.activeId) terminals.acknowledgeVisible(workspaces.activeId)
@@ -138,6 +160,9 @@ onMounted(async () => {
   disposeWindowResize = installWindowResize(() => !app.maximized)
   rpc.on('window.stateChanged', ({ maximized }) => {
     app.maximized = maximized
+  })
+  rpc.on('window.closeRequested', (payload) => {
+    void onCloseRequested(payload)
   })
   window.addEventListener('focus', onWindowFocus)
   window.addEventListener('keydown', onGlobalKeyDown, true)

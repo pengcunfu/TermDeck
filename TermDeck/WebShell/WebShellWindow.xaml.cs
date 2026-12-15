@@ -28,6 +28,7 @@ public partial class WebShellWindow : Window
     private WebResourceServer? _resources;
     private bool _environmentHeld;
     private bool _allowClose;
+    private bool _closeConfirmed;
     private string? _lastFailure;
     private bool _restoreMaximized;
     private DispatcherTimer? _saveStateTimer;
@@ -186,7 +187,12 @@ public partial class WebShellWindow : Window
         return WindowState == WindowState.Maximized;
     }
 
-    public void CloseWindow() => Close();
+    public void CloseWindow(bool force = false)
+    {
+        if (force)
+            _closeConfirmed = true;
+        Close();
+    }
 
     /// <summary>Claude Code 需要确认或运行完成时：不在前台则闪烁任务栏，并播放提示音。</summary>
     public void NotifyWindow(string kind, string title, string body)
@@ -436,6 +442,19 @@ public partial class WebShellWindow : Window
         SaveWindowState();
         if (_allowClose)
             return;
+
+        // 还有运行中的终端时，先交给前端确认；确认后通过 window.close { force: true } 再关
+        if (!_closeConfirmed && _bridge?.IsReady == true)
+        {
+            int runningCount = CoreServices.Terminals.List().Count(s => !s.Exited);
+            if (runningCount > 0)
+            {
+                e.Cancel = true;
+                _bridge.PostEvent("window.closeRequested", new { runningCount });
+                return;
+            }
+        }
+
         _allowClose = true;
         _bridge?.Dispose();
         _resources?.Dispose();

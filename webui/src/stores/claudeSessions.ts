@@ -17,7 +17,7 @@ function emptyState(): WorkspaceClaudeSessionsState {
     loading: false,
     loaded: false,
     error: '',
-    filter: 'vscode',
+    filter: 'all',
     query: '',
   }
 }

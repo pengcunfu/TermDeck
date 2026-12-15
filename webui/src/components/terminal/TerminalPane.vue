@@ -242,9 +242,6 @@ async function spawn() {
       void rpc.invoke('terminal.close', { sessionId: info.sessionId }).catch(() => {})
       return
     }
-    if (claude?.mode === 'new' && claude.sessionId) {
-      terminals.setClaudeSession(props.leaf.id, claude.sessionId)
-    }
     terminals.setSession(props.leaf.id, info)
     unregister?.()
     unregister = registerTerminalWriter(info.sessionId, (bytes) => {

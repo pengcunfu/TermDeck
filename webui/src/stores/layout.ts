@@ -2,6 +2,25 @@ import { defineStore } from 'pinia'
 import { applyDocumentTheme, loadStoredTheme, storeTheme, type ThemeMode } from '@/utils/theme'
 
 const WORD_WRAP_KEY = 'termdeck.wordWrap'
+const RAIL_MODE_KEY = 'termdeck.workspaceRailMode'
+
+export type WorkspaceRailMode = 'icons' | 'list'
+
+function loadStoredRailMode(): WorkspaceRailMode {
+  try {
+    return localStorage.getItem(RAIL_MODE_KEY) === 'list' ? 'list' : 'icons'
+  } catch {
+    return 'icons'
+  }
+}
+
+function storeRailMode(mode: WorkspaceRailMode) {
+  try {
+    localStorage.setItem(RAIL_MODE_KEY, mode)
+  } catch {
+    // 无痕/受限环境下忽略
+  }
+}
 
 function loadStoredWordWrap(): boolean {
   try {
@@ -28,6 +47,7 @@ export const useLayoutStore = defineStore('layout', {
     editorVisible: true,
     theme: loadStoredTheme() as ThemeMode,
     wordWrap: loadStoredWordWrap(),
+    workspaceRailMode: loadStoredRailMode(),
   }),
   actions: {
     setSidebarWidth(width: number) {
@@ -53,6 +73,13 @@ export const useLayoutStore = defineStore('layout', {
     },
     toggleWordWrap() {
       this.setWordWrap(!this.wordWrap)
+    },
+    setWorkspaceRailMode(mode: WorkspaceRailMode) {
+      this.workspaceRailMode = mode
+      storeRailMode(mode)
+    },
+    toggleWorkspaceRailMode() {
+      this.setWorkspaceRailMode(this.workspaceRailMode === 'list' ? 'icons' : 'list')
     },
   },
 })

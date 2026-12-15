@@ -184,13 +184,13 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="seg">
-      <button class="seg-btn" :class="{ active: (state?.filter ?? 'vscode') === 'vscode' }" @click="switchFilter('vscode')">
-        VS Code
-        <span class="badge">{{ vscodeSessions.length }}</span>
-      </button>
       <button class="seg-btn" :class="{ active: state?.filter === 'all' }" @click="switchFilter('all')">
         全部
         <span class="badge">{{ sessions.length }}</span>
+      </button>
+      <button class="seg-btn" :class="{ active: (state?.filter ?? 'all') === 'vscode' }" @click="switchFilter('vscode')">
+        VS Code
+        <span class="badge">{{ vscodeSessions.length }}</span>
       </button>
     </div>
 
@@ -215,7 +215,7 @@ onBeforeUnmount(() => {
           <div class="empty-title">没有匹配的会话</div>
           <div class="empty-tip">换个关键词，或清空搜索后再看看。</div>
         </template>
-        <template v-else-if="(state?.filter ?? 'vscode') === 'vscode'">
+        <template v-else-if="(state?.filter ?? 'all') === 'vscode'">
           <div class="empty-title">当前工作空间还没有 VS Code 会话</div>
           <div class="empty-tip">在 VS Code 中使用 Claude Code 对话后，会话会自动出现在这里。</div>
           <button v-if="sessions.length > 0" class="link-btn" @click="switchFilter('all')">
@@ -234,7 +234,7 @@ onBeforeUnmount(() => {
           {{ session.prompt }}
         </div>
         <div class="session-meta">
-          <span v-if="(state?.filter ?? 'vscode') === 'all'" class="source-tag" :class="sourceClass(session.entrypoint)">
+          <span v-if="(state?.filter ?? 'all') === 'all'" class="source-tag" :class="sourceClass(session.entrypoint)">
             {{ sourceLabel(session.entrypoint) }}
           </span>
           <span v-if="session.branch" class="meta-item branch" :title="`分支 ${session.branch}`">

@@ -15,7 +15,7 @@ export interface PaneLeaf {
   shellId?: string
   command?: string
   title?: string
-  /** Claude Code 会话 id：首次启动时固定，之后恢复/重启都用 --resume 接回。 */
+  /** Claude Code 真实会话 id：由 hooks 上报后记录，恢复/重启都用 --resume 接回。 */
   claudeSessionId?: string
   /** 从 session.json 恢复的终端（用于旧会话没有 id 时退化为 --continue）。 */
   restored?: boolean
@@ -159,8 +159,9 @@ function serializeNode(node: PaneNode): SerializedNode {
 function deserializeNode(node: SerializedNode): PaneNode {
   if (node.type === 'leaf') {
     // 应用重启后不恢复普通命令行：避免 make 目标、启动命令等被再次执行。
-    // Claude 终端例外：保留命令以便用 --resume 接回原会话，不会重复执行。
-    const command = isClaudeCommand(node.command) ? node.command : undefined
+    // Claude 终端例外：保留命令以便用 --resume 接回原会话，不会重复执行；
+    // 用户手输 claude 的普通终端只要记录过真实会话 id，也按 Claude 终端恢复。
+    const command = isClaudeCommand(node.command) ? node.command : node.claudeSessionId ? 'claude' : undefined
     return makeLeaf({
       shellId: node.shellId,
       command,
@@ -240,17 +241,18 @@ export const useTerminalsStore = defineStore('terminals', {
       rpc.on('terminal.exit', ({ sessionId, exitCode }) => {
         this.markExited(sessionId, exitCode)
       })
-      rpc.on('claude.status', ({ sessionId, state, message, notificationType, timestamp }) => {
-        this.applyClaudeStatus(sessionId, state, message, notificationType, timestamp)
+      rpc.on('claude.status', ({ sessionId, state, message, notificationType, timestamp, claudeSessionId }) => {
+        this.applyClaudeStatus(sessionId, state, message, notificationType, timestamp, claudeSessionId)
       })
     },
 
     applyClaudeStatus(
       sessionId: string,
-      state: 'running' | 'attention' | 'done' | 'clear',
+      state: 'running' | 'attention' | 'done' | 'clear' | 'session',
       message?: string,
       notificationType?: string,
       timestamp?: number,
+      claudeSessionId?: string,
     ) {
       let targetWs = ''
       let targetTab: TerminalTab | undefined
@@ -267,6 +269,12 @@ export const useTerminalsStore = defineStore('terminals', {
         }
       }
       if (!targetLeaf) return
+      // 真实会话 id 由 Claude hooks 上报（SessionStart 等事件都会携带），优先于时间戳校验绑定
+      if (claudeSessionId && targetLeaf.claudeSessionId !== claudeSessionId) {
+        targetLeaf.claudeSessionId = claudeSessionId
+      }
+      // SessionStart 仅用于绑定会话 id，不改变运行状态
+      if (state === 'session') return
       // 异步 hook 的落盘顺序可能与事件顺序不一致，按时间戳丢弃过期事件
       if (timestamp && targetLeaf.claudeUpdatedAt && timestamp < targetLeaf.claudeUpdatedAt) return
       if (timestamp) targetLeaf.claudeUpdatedAt = timestamp
@@ -563,16 +571,6 @@ export const useTerminalsStore = defineStore('terminals', {
               leaf.claudeUpdatedAt = undefined
               if (!leaf.title) leaf.title = info.title
             }
-          })
-        }
-      }
-    },
-
-    setClaudeSession(paneId: string, claudeSessionId: string) {
-      for (const ws of Object.values(this.byWorkspace)) {
-        for (const tab of ws.tabs) {
-          walkLeaves(tab.root, (leaf) => {
-            if (leaf.id === paneId) leaf.claudeSessionId = claudeSessionId
           })
         }
       }

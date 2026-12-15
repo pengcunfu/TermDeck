@@ -119,6 +119,7 @@ internal sealed class WebShellBridge : IDisposable
             message = status.Message,
             notificationType = status.NotificationType,
             timestamp = status.Timestamp,
+            claudeSessionId = status.ClaudeSessionId,
         });
     }
 
@@ -217,7 +218,7 @@ internal sealed class WebShellBridge : IDisposable
                     version = typeof(WebShellBridge).Assembly.GetName().Version?.ToString(3) ?? "0.1.0",
                     dataDir = AppPaths.UserDataDirectory,
                     shells = ShellCatalog.GetShells(),
-                    claudeHooksSettings = ClaudeHookSetup.SettingsPath,
+                    claudeHooksSettings = ClaudeHookSetup.UserHooksInstalled ? null : ClaudeHookSetup.SettingsPath,
                 };
                 if (method == "app.ready")
                     _ready.TrySetResult(true);
@@ -232,8 +233,11 @@ internal sealed class WebShellBridge : IDisposable
                 return new { maximized = _window.ToggleMaximize() };
 
             case "window.close":
-                _ = _window.Dispatcher.BeginInvoke(new Action(() => _window.CloseWindow()));
+            {
+                bool force = GetBool(parameters, "force");
+                _ = _window.Dispatcher.BeginInvoke(new Action(() => _window.CloseWindow(force)));
                 return new { ok = true };
+            }
 
             case "window.drag":
                 _ = _window.Dispatcher.BeginInvoke(new Action(() => _window.BeginWindowDrag()));
