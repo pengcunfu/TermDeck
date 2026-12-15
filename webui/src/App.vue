@@ -20,6 +20,7 @@ import StatusBar from '@/components/layout/StatusBar.vue'
 import Splitter from '@/components/layout/Splitter.vue'
 import TerminalWorkspace from '@/components/terminal/TerminalWorkspace.vue'
 import EditorPanel from '@/components/files/EditorPanel.vue'
+import SettingsDialog from '@/components/settings/SettingsDialog.vue'
 
 const app = useAppStore()
 const workspaces = useWorkspacesStore()
@@ -29,6 +30,7 @@ const layout = useLayoutStore()
 const git = useGitStore()
 
 const ready = ref(false)
+const settingsOpen = ref(false)
 
 const activeWsId = computed(() => workspaces.activeId)
 const showSidebar = computed(() => !layout.sidebarCollapsed && !!activeWsId.value)
@@ -122,6 +124,10 @@ function onGlobalKeyDown(event: KeyboardEvent) {
     event.stopPropagation()
     layout.sidebarCollapsed = false
     layout.sidebarTab = 'git'
+  } else if (!event.shiftKey && key === ',') {
+    event.preventDefault()
+    event.stopPropagation()
+    settingsOpen.value = true
   }
 }
 
@@ -238,7 +244,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell">
-    <TitleBar />
+    <TitleBar @open-settings="settingsOpen = true" />
     <div class="app-main">
       <WorkspaceRail />
       <template v-if="showSidebar">
@@ -274,6 +280,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
     <StatusBar />
+    <SettingsDialog v-model="settingsOpen" />
   </div>
 </template>
 

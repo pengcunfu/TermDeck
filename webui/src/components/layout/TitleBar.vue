@@ -3,12 +3,12 @@ import { computed } from 'vue'
 import { rpc } from '@/bridge/rpc'
 import { useAppStore } from '@/stores/app'
 import { useWorkspacesStore } from '@/stores/workspaces'
-import { useLayoutStore } from '@/stores/layout'
 import BrandLogo from '@/components/common/BrandLogo.vue'
+
+const emit = defineEmits<{ 'open-settings': [] }>()
 
 const app = useAppStore()
 const workspaces = useWorkspacesStore()
-const layout = useLayoutStore()
 const active = computed(() => workspaces.active)
 
 function onMouseDown(event: MouseEvent) {
@@ -46,13 +46,11 @@ function close() {
     </div>
     <div class="spacer"></div>
     <div class="win-buttons">
-      <button class="win-btn theme-btn" :title="layout.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'" @click="layout.toggleTheme()">
-        <svg v-if="layout.theme === 'dark'" width="14" height="14" viewBox="0 0 16 16">
-          <circle cx="8" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.3" />
-          <path d="M8 1.2v1.8M8 13v1.8M1.2 8H3M13 8h1.8M3.2 3.2l1.3 1.3M11.5 11.5l1.3 1.3M12.8 3.2l-1.3 1.3M4.5 11.5l-1.3 1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-        </svg>
-        <svg v-else width="14" height="14" viewBox="0 0 16 16">
-          <path d="M13.2 9.8A5.8 5.8 0 0 1 6.2 2.8a5.8 5.8 0 1 0 7 7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+      <button class="win-btn settings-btn" title="系统设置 (Ctrl+,)" @click="emit('open-settings')">
+        <svg width="14" height="14" viewBox="0 0 16 16">
+          <circle cx="8" cy="8" r="2.1" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+          <circle cx="8" cy="8" r="4.3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="1.6 1.9" />
         </svg>
       </button>
       <button class="win-btn" title="最小化" @click="minimize">
@@ -149,7 +147,7 @@ function close() {
   background: rgba(128, 128, 128, 0.25);
   color: var(--titlebar-text);
 }
-.win-btn.theme-btn {
+.win-btn.settings-btn {
   width: 36px;
 }
 .win-btn.close:hover {
