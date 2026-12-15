@@ -442,8 +442,7 @@ onBeforeUnmount(() => {
             <path d="M3 1.5L7 5 3 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </span>
-        <span v-else class="chevron-space"></span>
-        <span v-if="!row.entry.isDir" class="file-icon" :style="{ color: fileIcon(row.entry).color }">{{ fileIcon(row.entry).char }}</span>
+        <span v-else class="file-icon" :style="{ color: fileIcon(row.entry).color }">{{ fileIcon(row.entry).char }}</span>
         <span class="row-name ellipsis">{{ row.entry.name }}</span>
       </div>
     </div>
@@ -515,18 +514,14 @@ onBeforeUnmount(() => {
 .chevron.open {
   transform: rotate(90deg);
 }
-.chevron-space {
-  width: 14px;
-  flex-shrink: 0;
-}
 .file-icon {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: 'Seti';
-  font-size: 16px;
+  font-size: 14px;
   font-weight: normal;
   font-style: normal;
   line-height: 1;
