@@ -112,20 +112,11 @@ onBeforeUnmount(() => {
         :title="`双击执行 make ${target.name}`"
         @dblclick="run(target)"
       >
-        <div class="make-row-main">
-          <span class="make-name">{{ target.name }}</span>
-          <span v-if="target.isDefault" class="default-tag">默认</span>
-          <span class="spacer"></span>
-          <button class="run-btn" :title="`在终端中运行 make ${target.name}`" @click.stop="run(target)">
-            <svg width="10" height="10" viewBox="0 0 12 12">
-              <path d="M3 2l7 4-7 4V2z" fill="currentColor" />
-            </svg>
-            运行
-          </button>
-        </div>
-        <div v-if="target.description" class="make-desc" :title="target.description">
+        <span class="make-name">{{ target.name }}</span>
+        <span v-if="target.isDefault" class="default-tag">默认</span>
+        <span v-if="target.description" class="make-desc" :title="target.description">
           {{ target.description }}
-        </div>
+        </span>
       </div>
     </div>
   </div>
@@ -258,10 +249,14 @@ onBeforeUnmount(() => {
   line-height: 1.6;
 }
 .make-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-panel-2);
-  padding: 7px 9px;
+  padding: 6px 9px;
   cursor: pointer;
   user-select: none;
   transition: border-color 0.12s, background 0.12s;
@@ -270,19 +265,12 @@ onBeforeUnmount(() => {
   border-color: var(--border-strong);
   background: var(--bg-hover);
 }
-.make-row-main {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
 .make-name {
+  flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .default-tag {
@@ -295,34 +283,12 @@ onBeforeUnmount(() => {
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
 }
-.run-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid var(--accent-border);
-  border-radius: 5px;
-  background: var(--accent-soft);
-  color: var(--accent-hover);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.run-btn:hover {
-  background: var(--accent);
-  color: var(--on-accent);
-}
 .make-desc {
-  margin-top: 4px;
+  min-width: 0;
+  overflow: hidden;
   font-size: 11.5px;
   color: var(--text-muted);
-  line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  word-break: break-word;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
