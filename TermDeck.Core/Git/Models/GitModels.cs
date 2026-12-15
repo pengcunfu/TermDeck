@@ -23,6 +23,7 @@ public sealed class GitStatus
     public bool Detached { get; set; }
     public string? Oid { get; set; }
     public bool HasHead { get; set; }
+    public string? Upstream { get; set; }
     public int Ahead { get; set; }
     public int Behind { get; set; }
     public List<GitFileChange> Files { get; set; } = [];

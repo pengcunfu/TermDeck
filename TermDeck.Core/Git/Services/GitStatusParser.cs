@@ -94,6 +94,9 @@ public static class GitStatusParser
                     status.Branch = value;
                 }
                 break;
+            case "branch.upstream":
+                status.Upstream = value;
+                break;
             case "branch.ab":
             {
                 foreach (string part in value.Split(' ', StringSplitOptions.RemoveEmptyEntries))

@@ -11,8 +11,37 @@ const git = useGitStore()
 const files = useFilesStore()
 
 const committing = ref(false)
+const fetching = ref(false)
 const state = computed(() => git.byWorkspace[props.workspaceId])
 const status = computed(() => state.value?.status)
+const pushStatus = computed(() => {
+  const s = status.value
+  if (!s?.isRepo) return { label: '', tone: 'muted', detail: '' }
+  if (s.detached) return { label: '分离头指针，无法推送', tone: 'muted', detail: '当前处于分离头指针状态，没有关联分支' }
+  if (!s.hasHead) return { label: '尚无提交，暂无可推送内容', tone: 'muted', detail: '当前分支还没有任何提交' }
+  if (!s.upstream) {
+    return {
+      label: '未设置上游分支（尚未推送）',
+      tone: 'muted',
+      detail: `本地分支 ${s.branch} 未关联远端分支，可在终端执行 git push -u origin ${s.branch}`,
+    }
+  }
+  const up = s.upstream
+  if (s.ahead > 0 && s.behind > 0) {
+    return {
+      label: `已分叉 ↑${s.ahead} ↓${s.behind} · ${up}`,
+      tone: 'warn',
+      detail: `领先 ${up} ${s.ahead} 个提交，落后 ${s.behind} 个提交`,
+    }
+  }
+  if (s.ahead > 0) {
+    return { label: `待推送 ↑${s.ahead} → ${up}`, tone: 'pending', detail: `领先 ${up} ${s.ahead} 个提交，等待推送` }
+  }
+  if (s.behind > 0) {
+    return { label: `待拉取 ↓${s.behind} ← ${up}`, tone: 'behind', detail: `落后 ${up} ${s.behind} 个提交，建议先拉取` }
+  }
+  return { label: `已同步 · ${up}`, tone: 'synced', detail: `与 ${up} 保持一致` }
+})
 const stagedFiles = computed(() => (status.value?.files ?? []).filter((f) => f.staged))
 const unstagedFiles = computed(() =>
   (status.value?.files ?? []).filter((f) => f.unstaged || f.untracked || f.conflicted),
@@ -51,6 +80,17 @@ function letterClass(letter: string): string {
 
 function refresh() {
   void git.refresh(props.workspaceId)
+}
+
+async function fetchRemote() {
+  if (fetching.value) return
+  fetching.value = true
+  try {
+    const result = await git.fetch(props.workspaceId)
+    if (!result.ok) ElMessage.error(result.message || '获取远端状态失败')
+  } finally {
+    fetching.value = false
+  }
 }
 
 async function loadInitial() {
@@ -221,7 +261,7 @@ onBeforeUnmount(() => {
     <div class="git-header">
       <template v-if="status?.isRepo">
         <el-dropdown trigger="click" max-height="320px" @command="checkout">
-          <button class="branch-btn" title="切换分支">
+          <button class="branch-btn" :title="status.upstream ? `当前分支 ${status.branch}，上游 ${status.upstream}` : '切换分支'">
             <span class="branch-icon">⑂</span>
             <span class="branch-name ellipsis">{{ status.branch }}</span>
             <span v-if="status.ahead > 0 || status.behind > 0" class="ab">
@@ -258,6 +298,19 @@ onBeforeUnmount(() => {
           <span v-if="status.files.length > 0" class="badge">{{ status.files.length }}</span>
         </button>
         <button class="seg-btn" :class="{ active: state?.panelTab === 'history' }" @click="switchTab('history')">历史</button>
+      </div>
+
+      <div class="push-status" :class="'push-' + pushStatus.tone" :title="pushStatus.detail">
+        <span class="push-dot"></span>
+        <span class="push-text ellipsis">{{ pushStatus.label }}</span>
+        <button
+          class="link-btn push-fetch"
+          :disabled="fetching"
+          title="从远端获取最新分支状态（git fetch --prune）"
+          @click="fetchRemote"
+        >
+          {{ fetching ? '获取中…' : '获取' }}
+        </button>
       </div>
 
       <div v-if="state?.error" class="git-error">{{ state.error }}</div>
@@ -479,6 +532,59 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   padding: 0 6px;
   line-height: 15px;
+}
+.push-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--bg-panel-2);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+.push-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+.push-text {
+  flex: 1;
+  min-width: 0;
+}
+.push-fetch {
+  flex-shrink: 0;
+}
+.push-fetch:disabled {
+  color: var(--text-muted);
+  cursor: default;
+  text-decoration: none;
+}
+.push-synced .push-dot {
+  background: var(--green);
+}
+.push-pending {
+  color: var(--yellow);
+}
+.push-pending .push-dot {
+  background: var(--yellow);
+}
+.push-behind {
+  color: var(--cyan);
+}
+.push-behind .push-dot {
+  background: var(--cyan);
+}
+.push-warn {
+  color: var(--red-text);
+}
+.push-warn .push-dot {
+  background: var(--red);
 }
 .git-error {
   margin: 0 8px 6px;

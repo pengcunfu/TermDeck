@@ -174,6 +174,14 @@ public sealed class GitService
         return new GitOperationResult { Ok = result.Success, Message = text };
     }
 
+    public async Task<GitOperationResult> FetchAsync(string repoRoot)
+    {
+        GitCliResult result = await GitCli.RunAsync(repoRoot, ["fetch", "--prune"], timeoutMs: 60000);
+        if (result.TimedOut)
+            return new GitOperationResult { Ok = false, Message = "git fetch 超时" };
+        return ToResult(result);
+    }
+
     public async Task<List<GitBranch>> GetBranchesAsync(string repoRoot)
     {
         GitCliResult result = await GitCli.RunAsync(

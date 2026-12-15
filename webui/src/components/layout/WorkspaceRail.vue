@@ -594,29 +594,31 @@ onBeforeUnmount(() => {
         </span>
       </div>
     </div>
-    <button
-      class="mode-btn"
-      :title="listMode ? '切换为图标布局' : '切换为列表布局'"
-      @click="layout.toggleWorkspaceRailMode()"
-    >
-      <svg v-if="listMode" width="16" height="16" viewBox="0 0 16 16">
-        <rect x="2" y="2" width="5" height="5" rx="1" fill="currentColor" />
-        <rect x="9" y="2" width="5" height="5" rx="1" fill="currentColor" />
-        <rect x="2" y="9" width="5" height="5" rx="1" fill="currentColor" />
-        <rect x="9" y="9" width="5" height="5" rx="1" fill="currentColor" />
-      </svg>
-      <svg v-else width="16" height="16" viewBox="0 0 16 16">
-        <rect x="2" y="3" width="3" height="3" rx="1" fill="currentColor" />
-        <rect x="7" y="3.5" width="7" height="2" rx="1" fill="currentColor" />
-        <rect x="2" y="9" width="3" height="3" rx="1" fill="currentColor" />
-        <rect x="7" y="9.5" width="7" height="2" rx="1" fill="currentColor" />
-      </svg>
-    </button>
-    <button class="add-btn" title="添加项目文件夹" @click="addWorkspace">
-      <svg width="16" height="16" viewBox="0 0 16 16">
-        <path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-      </svg>
-    </button>
+    <div class="rail-actions">
+      <button
+        class="mode-btn"
+        :title="listMode ? '切换为图标布局' : '切换为列表布局'"
+        @click="layout.toggleWorkspaceRailMode()"
+      >
+        <svg v-if="listMode" width="16" height="16" viewBox="0 0 16 16">
+          <rect x="2" y="2" width="5" height="5" rx="1" fill="currentColor" />
+          <rect x="9" y="2" width="5" height="5" rx="1" fill="currentColor" />
+          <rect x="2" y="9" width="5" height="5" rx="1" fill="currentColor" />
+          <rect x="9" y="9" width="5" height="5" rx="1" fill="currentColor" />
+        </svg>
+        <svg v-else width="16" height="16" viewBox="0 0 16 16">
+          <rect x="2" y="3" width="3" height="3" rx="1" fill="currentColor" />
+          <rect x="7" y="3.5" width="7" height="2" rx="1" fill="currentColor" />
+          <rect x="2" y="9" width="3" height="3" rx="1" fill="currentColor" />
+          <rect x="7" y="9.5" width="7" height="2" rx="1" fill="currentColor" />
+        </svg>
+      </button>
+      <button class="add-btn" title="添加项目文件夹" @click="addWorkspace">
+        <svg width="16" height="16" viewBox="0 0 16 16">
+          <path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
 
     <div v-if="menu.visible" class="ctx-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @mousedown.stop>
       <button @click="openIconEditor">设置图标</button>
@@ -973,6 +975,14 @@ onBeforeUnmount(() => {
   color: var(--accent-hover);
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.rail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  flex-shrink: 0;
 }
 .mode-btn {
   width: 34px;

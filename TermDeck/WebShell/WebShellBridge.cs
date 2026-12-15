@@ -577,6 +577,12 @@ internal sealed class WebShellBridge : IDisposable
                 return await CoreServices.Git.CommitAsync(repoRoot, GetString(parameters, "message") ?? "").ConfigureAwait(true);
             }
 
+            case "git.fetch":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.FetchAsync(repoRoot).ConfigureAwait(true);
+            }
+
             case "git.branches":
             {
                 string repoRoot = RequireRepoRoot(parameters);

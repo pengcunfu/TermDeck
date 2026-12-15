@@ -144,6 +144,12 @@ export const useGitStore = defineStore('git', {
       return result
     },
 
+    async fetch(wsId: string): Promise<GitOperationResult> {
+      const result = await rpc.invoke('git.fetch', { repoRoot: this.repoRoot(wsId) })
+      if (result.ok) await this.refresh(wsId, true)
+      return result
+    },
+
     async loadLog(wsId: string) {
       const state = this.ensure(wsId)
       if (!state.status?.isRepo) return
