@@ -502,15 +502,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   background: var(--bg-editor);
   color: var(--text);
 }
-.file-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 2px;
-  background: var(--accent);
-}
 .diff-tab-icon {
   color: var(--accent-hover);
   font-family: var(--font-mono);

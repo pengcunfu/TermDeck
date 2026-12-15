@@ -30,6 +30,8 @@
   --accent: #0e639c;
   --accent-hover: #1177bb;
   --accent-soft: rgba(14, 99, 156, 0.32);
+  /* 柔色选中背景（--accent-soft）上的文字色：深色主题下 --accent 过暗，需用亮蓝保证对比度 */
+  --accent-text: #4daafc;
   --accent-border: rgba(0, 127, 212, 0.55);
   --focus: #007fd4;
   --on-accent: #ffffff;
@@ -93,6 +95,7 @@ html[data-theme='light'] {
   --accent: #0078d4;
   --accent-hover: #026ec1;
   --accent-soft: rgba(0, 120, 212, 0.12);
+  --accent-text: #005a9e;
   --accent-border: rgba(0, 120, 212, 0.45);
   --focus: #0090f1;
   --on-accent: #ffffff;

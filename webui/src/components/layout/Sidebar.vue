@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
 import { useLayoutStore } from '@/stores/layout'
 import { useWorkspacesStore } from '@/stores/workspaces'
+import { useGitStore } from '@/stores/git'
 import FileTree from '@/components/files/FileTree.vue'
 import GitPanel from '@/components/git/GitPanel.vue'
 import ClaudeSessionsPanel from '@/components/sessions/ClaudeSessionsPanel.vue'
@@ -9,8 +10,39 @@ import MakefilePanel from '@/components/make/MakefilePanel.vue'
 
 const layout = useLayoutStore()
 const workspaces = useWorkspacesStore()
+const git = useGitStore()
 
 const wsId = computed(() => workspaces.activeId)
+
+const gitChangeCount = computed(() => {
+  if (!wsId.value) return 0
+  const status = git.byWorkspace[wsId.value]?.status
+  if (!status?.isRepo) return 0
+  return status.files.length
+})
+
+// Git 面板未打开时保持低频静默刷新，供角标展示；面板打开时由面板自行轮询
+let pollTimer = 0
+watch(
+  () => [wsId.value, layout.sidebarTab] as const,
+  ([id, tab]) => {
+    if (pollTimer) {
+      window.clearInterval(pollTimer)
+      pollTimer = 0
+    }
+    if (!id || tab === 'git') return
+    void git.refresh(id, true)
+    pollTimer = window.setInterval(() => {
+      const state = git.byWorkspace[id]
+      if (state && !state.loading) void git.refresh(id, true)
+    }, 6000)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (pollTimer) window.clearInterval(pollTimer)
+})
 </script>
 
 <template>
@@ -31,6 +63,9 @@ const wsId = computed(() => workspaces.activeId)
         @click="layout.sidebarTab = 'git'"
       >
         <i class="codicon codicon-source-control"></i>
+        <span v-if="gitChangeCount > 0" class="tab-badge">
+          {{ gitChangeCount > 99 ? '99+' : gitChangeCount }}
+        </span>
       </button>
       <button
         class="sidebar-tab"
@@ -88,6 +123,7 @@ const wsId = computed(() => workspaces.activeId)
   background: var(--bg-sidebar);
 }
 .sidebar-tab {
+  position: relative;
   width: 36px;
   height: 28px;
   padding: 0;
@@ -110,6 +146,23 @@ const wsId = computed(() => workspaces.activeId)
 .sidebar-tab.active {
   color: var(--text);
   background: var(--bg-active);
+}
+.tab-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  box-sizing: border-box;
+  pointer-events: none;
 }
 .sidebar-body {
   flex: 1;

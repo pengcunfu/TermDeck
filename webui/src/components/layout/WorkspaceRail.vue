@@ -922,16 +922,16 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 0;
   right: 0;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 999px;
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border-radius: 50%;
   border: 1.5px solid var(--bg-activity);
   box-sizing: content-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 9px;
+  font-size: 7px;
   font-weight: 700;
   line-height: 1;
   color: #fff;
@@ -1006,6 +1006,9 @@ onBeforeUnmount(() => {
 .rail.list .rail-list {
   display: flex;
   flex-direction: column;
+  /* 覆盖基础样式里用于图标布局水平居中的 justify-content，
+     纵向 flex 下内容超高时居中会把顶部溢出变成滚不到的空白 */
+  justify-content: flex-start;
   gap: 2px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1059,7 +1062,7 @@ onBeforeUnmount(() => {
   background: var(--accent-soft);
 }
 .rail.list .ws-item.active .ws-name {
-  color: var(--accent);
+  color: var(--text);
   font-weight: 600;
 }
 .rail.list .ws-claude-badge {
@@ -1372,7 +1375,7 @@ onBeforeUnmount(() => {
   line-height: 1;
   padding: 2px 5px;
   border-radius: 4px;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 .ws-hover-path {
