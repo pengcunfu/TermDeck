@@ -117,6 +117,15 @@ Function .onInit
 FunctionEnd
 
 ; ---------------------------------------------------------------------------
+; Silent install (upgrade): start the app after install, matching the
+; default-checked "run" option on the interactive finish page.
+; ---------------------------------------------------------------------------
+Function .onInstSuccess
+    IfSilent 0 +2
+    Exec '"$INSTDIR\${APP_EXE}"'
+FunctionEnd
+
+; ---------------------------------------------------------------------------
 ; Install
 ; ---------------------------------------------------------------------------
 Section "主程序" SecMain

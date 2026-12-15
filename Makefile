@@ -34,11 +34,8 @@ PUBLISH_DIR := publish/$(RUNTIME)
 RELEASE_DIR := publish/release
 
 # Production install replaced by `make upgrade` (Windows only).
-# Override on the command line, e.g.
-#   make upgrade UPGRADE_EXE=D:/Other/TermDeck/TermDeck.exe
-UPGRADE_EXE  ?= D:/App/Tools/TermDeck/TermDeck.exe
-UPGRADE_FROM ?= $(PUBLISH_DIR)/TermDeck.exe
-
+# The setup is installed silently to the recorded InstallLocation, or
+# %LOCALAPPDATA%\Programs\TermDeck when none is recorded.
 VER := $(strip $(file <VERSION))
 
 PS ?= $(if $(wildcard C:/Program$(sp)Files/PowerShell/7/pwsh.exe),pwsh,powershell)
@@ -63,13 +60,13 @@ help:
 	@echo "  make test         Run the xunit suite (TermDeck.Tests)"
 	@echo "  make publish      Single-file publish -> $(PUBLISH_DIR)/"
 	@echo "  make package      Portable zip + NSIS installer -> $(RELEASE_DIR)/"
-	@echo "  make upgrade      Bump patch version, publish, then stop/replace/restart production exe"
+	@echo "  make upgrade      Bump patch version, package, then silently install the NSIS setup"
 	@echo "  make bump-version Bump version only (VERSION + csproj + CHANGELOG)"
 	@echo "  make verify       Check VERSION / TermDeck.csproj / CHANGELOG agree"
 	@echo "  make stop-app     Close a running host instance"
 	@echo "  make clean        Remove build output"
 	@echo ""
-	@echo "  upgrade target: $(UPGRADE_EXE)"
+	@echo "  setup directory: $(RELEASE_DIR)"
 	@echo "  make upgrade UPGRADE_ARGS=-DryRun    show what upgrade would do (version not bumped)"
 	@echo "  make upgrade BUMP_ARGS=\"-Part minor\"   choose version bump (default: patch)"
 	@echo "  make upgrade BUMP_ARGS=\"-Note \\\"...\\\"\"   custom changelog bullet"
@@ -102,14 +99,13 @@ package: webui
 bump-version:
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/bump-version.ps1 $(BUMP_ARGS)
 
-# Bump the patch version (unless UPGRADE_ARGS contains -DryRun), publish, then
-# upgrade the production install in place:
-# stop current instance -> backup to <exe>.bak -> replace -> start.
-# Rolls back to the backup if the new exe fails to start.
+# Bump the patch version (unless UPGRADE_ARGS contains -DryRun), package the
+# release (portable zip + NSIS setup), then silently install the setup (/S)
+# and start the new version. Rolls back the old exe if the new one fails.
 upgrade:
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/bump-version.ps1 $(BUMP_ARGS) $(if $(findstring DryRun,$(UPGRADE_ARGS)),-DryRun,)
-	@$(MAKE) publish ARGS="$(ARGS)"
-	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/upgrade.ps1 -From "$(UPGRADE_FROM)" -To "$(UPGRADE_EXE)" $(UPGRADE_ARGS)
+	@$(MAKE) package ARGS="$(ARGS)"
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/upgrade.ps1 -ReleaseDir "$(RELEASE_DIR)" $(UPGRADE_ARGS)
 
 verify:
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/verify-version.ps1 $(ARGS)

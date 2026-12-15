@@ -443,12 +443,7 @@ onBeforeUnmount(() => {
           </svg>
         </span>
         <span v-else class="chevron-space"></span>
-        <span v-if="row.entry.isDir" class="folder-icon" :class="{ open: expanded[row.entry.path] }">
-          <svg width="14" height="14" viewBox="0 0 14 14">
-            <path d="M1.5 4c0-.6.4-1 1-1h2.7l1.1 1.3h5.2c.6 0 1 .4 1 1v5c0 .6-.4 1-1 1H2.5c-.6 0-1-.4-1-1V4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
-          </svg>
-        </span>
-        <span v-else class="file-icon" :style="{ color: fileIcon(row.entry).color }">{{ fileIcon(row.entry).char }}</span>
+        <span v-if="!row.entry.isDir" class="file-icon" :style="{ color: fileIcon(row.entry).color }">{{ fileIcon(row.entry).char }}</span>
         <span class="row-name ellipsis">{{ row.entry.name }}</span>
       </div>
     </div>
@@ -523,15 +518,6 @@ onBeforeUnmount(() => {
 .chevron-space {
   width: 14px;
   flex-shrink: 0;
-}
-.folder-icon {
-  display: inline-flex;
-  align-items: center;
-  color: var(--icon-folder);
-  flex-shrink: 0;
-}
-.folder-icon.open {
-  color: var(--icon-folder-open);
 }
 .file-icon {
   width: 16px;

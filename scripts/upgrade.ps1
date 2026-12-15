@@ -1,154 +1,273 @@
-# Upgrade a production TermDeck install in place (Windows only):
-#   stop the running instance at -To -> back up old exe -> replace -> start new exe.
+# Upgrade a production TermDeck install by running the NSIS setup silently:
+#   backup old exe -> setup /S -> verify new exe -> start new version.
+# The setup stops the running instance, installs to the recorded InstallLocation
+# (or %LOCALAPPDATA%\Programs\TermDeck), and writes the uninstall registry keys.
 # If the new exe fails to start, the old exe is restored and started again.
 #
 # Usage:
-#   .\scripts\upgrade.ps1 -From publish\win-x64\TermDeck.exe -To D:\App\Tools\TermDeck\TermDeck.exe
-#   .\scripts\upgrade.ps1 -From ... -To ... -DryRun
+#   .\scripts\upgrade.ps1 -ReleaseDir publish\release
+#   .\scripts\upgrade.ps1 -Setup publish\release\TermDeck-0.2.3-win-x64-setup.exe
+#   .\scripts\upgrade.ps1 -ReleaseDir publish\release -DryRun
+#
+# If this script is started from a terminal hosted by TermDeck itself, the
+# installer's taskkill /T would kill the script and the setup mid-upgrade.
+# In that case the script relaunches itself as a detached worker (spawned by
+# WmiPrvSE, outside TermDeck's process tree and ConPTY job object) and exits.
 #
 # Keep this script ASCII-only for Windows PowerShell 5.1.
 
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$From,
+    [string]$Setup = '',
 
-    [string]$To = 'D:/App/Tools/TermDeck/TermDeck.exe',
+    [string]$ReleaseDir = '',
 
-    [switch]$DryRun
+    [switch]$DryRun,
+
+    [switch]$Detached,
+
+    [string]$LogPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
+$script:LogPath = $LogPath
+if ($script:LogPath) {
+    $logDir = Split-Path -Parent $script:LogPath
+    if ($logDir) {
+        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    }
+    Set-Content -LiteralPath $script:LogPath -Value '' -Encoding UTF8
+}
+
+function Add-LogLine([string]$Line) {
+    if ($script:LogPath) {
+        try {
+            Add-Content -LiteralPath $script:LogPath -Value $Line -Encoding UTF8
+        } catch {
+            # Logging must never break the upgrade.
+        }
+    }
+}
 
 function Fail([string]$Message) {
     Write-Host "[error] $Message" -ForegroundColor Red
+    Add-LogLine "[error] $Message"
     exit 1
 }
 
 function Step([string]$Message) {
     Write-Host "[upgrade] $Message"
+    Add-LogLine "[upgrade] $Message"
 }
 
-$From = [System.IO.Path]::GetFullPath($From)
-$To = [System.IO.Path]::GetFullPath($To)
-$ToDir = Split-Path -Parent $To
-$ToName = Split-Path -Leaf $To
-$Bak = "$To.bak"
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
-if (-not (Test-Path -LiteralPath $From -PathType Leaf)) {
-    Fail "new exe not found: $From"
-}
-if (-not (Test-Path -LiteralPath $ToDir -PathType Container)) {
-    Fail "target directory not found: $ToDir"
+# Read the exe name from the project instead of duplicating it here.
+$project = Join-Path $root 'TermDeck\TermDeck.csproj'
+[xml]$projectXml = [System.IO.File]::ReadAllText($project, [System.Text.Encoding]::UTF8)
+$assemblyName = $projectXml.Project.PropertyGroup.AssemblyName
+if (-not $assemblyName) {
+    Fail "AssemblyName not found in $project"
 }
 
-Step "new exe    : $From"
-Step "target exe : $To"
+if (-not $ReleaseDir) {
+    $ReleaseDir = Join-Path $root 'publish\release'
+}
+$ReleaseDir = [System.IO.Path]::GetFullPath($ReleaseDir)
+
+if (-not $Setup) {
+    if (-not (Test-Path -LiteralPath $ReleaseDir -PathType Container)) {
+        Fail "release directory not found: $ReleaseDir"
+    }
+    $candidates = @(Get-ChildItem -LiteralPath $ReleaseDir -Filter '*setup.exe' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending)
+    if ($candidates.Count -eq 0) {
+        Fail "setup exe not found in: $ReleaseDir"
+    }
+    $Setup = $candidates[0].FullName
+}
+$Setup = [System.IO.Path]::GetFullPath($Setup)
+if (-not (Test-Path -LiteralPath $Setup -PathType Leaf)) {
+    Fail "setup exe not found: $Setup"
+}
+
+# The published exe is kept next to the setup by package-release.ps1; use it to
+# verify the installed copy and for rollback.
+$appExe = Join-Path $ReleaseDir "app-publish\$assemblyName.exe"
+
+function Get-InstallDir {
+    $regPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\TermDeck'
+    try {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath)
+        if ($key) {
+            $loc = $key.GetValue('InstallLocation')
+            $key.Close()
+            if ($loc) {
+                return [System.IO.Path]::GetFullPath([string]$loc)
+            }
+        }
+    } catch {
+        # Fall back to the default per-user location.
+    }
+    return (Join-Path $env:LOCALAPPDATA 'Programs\TermDeck')
+}
+
+$installDir = Get-InstallDir
+$targetExe = Join-Path $installDir "$assemblyName.exe"
+$targetName = "$assemblyName.exe"
+$bak = "$targetExe.bak"
+
+Step "setup       : $Setup"
+Step "install dir : $installDir"
+Step "target exe  : $targetExe"
+
+function Restore-Backup {
+    if (-not (Test-Path -LiteralPath $bak -PathType Leaf)) {
+        return $false
+    }
+    try {
+        New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+        Copy-Item -LiteralPath $bak -Destination $targetExe -Force
+        return $true
+    } catch {
+        return $false
+    }
+}
 
 function Get-TargetProcesses {
-    @(Get-CimInstance Win32_Process -Filter "Name='$ToName'" -ErrorAction SilentlyContinue |
+    @(Get-CimInstance Win32_Process -Filter "Name='$targetName'" -ErrorAction SilentlyContinue |
         Where-Object {
             $_.ExecutablePath -and
-            ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq $To)
+            ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq $targetExe)
         })
 }
 
-function Stop-TargetProcesses {
-    $procs = @(Get-TargetProcesses)
-    foreach ($p in $procs) {
-        # Ask the window to close first so the app can save its session.
-        try {
-            $managed = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue
-            if ($managed) {
-                $null = $managed.CloseMainWindow()
-                $null = $managed.WaitForExit(3000)
-            }
-        } catch {
-            # Already exiting
-        }
-    }
-
-    $left = @(Get-TargetProcesses)
-    if ($left.Count -gt 0) {
-        Step "force-killing remaining process(es): $((($left | ForEach-Object { $_.ProcessId }) -join ' '))"
-        foreach ($p in $left) {
-            try {
-                Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop
-            } catch {
-                # Process may have exited meanwhile
-            }
-        }
-        $deadline = (Get-Date).AddSeconds(10)
-        while (@(Get-TargetProcesses).Count -gt 0) {
-            if ((Get-Date) -gt $deadline) {
-                Fail "process is still running after 10s: $To"
-            }
-            Start-Sleep -Milliseconds 500
-        }
-    }
-}
-
 function Start-Target {
+    # A silent install starts the app itself; wait briefly for that process
+    # instead of launching a second instance.
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline) {
+        $procs = @(Get-TargetProcesses)
+        if ($procs.Count -gt 0) {
+            Step "running: $targetExe (pid $($procs[0].ProcessId))"
+            return $true
+        }
+        Start-Sleep -Milliseconds 500
+    }
     Step "starting new version"
-    $proc = Start-Process -FilePath $To -WorkingDirectory $ToDir -PassThru
+    $proc = Start-Process -FilePath $targetExe -WorkingDirectory $installDir -PassThru
     Start-Sleep -Seconds 3
     if ($proc.HasExited) {
         return $false
     }
-    Step "running: $To (pid $($proc.Id))"
+    Step "running: $targetExe (pid $($proc.Id))"
     return $true
 }
 
-if ($DryRun) {
-    $running = @(Get-TargetProcesses)
-    if ($running.Count -gt 0) {
-        Step "dry run: would stop pid(s) $((($running | ForEach-Object { $_.ProcessId }) -join ' '))"
-    } else {
-        Step "dry run: no running instance at target"
+function Test-AncestorProcess([string]$Name) {
+    $current = $PID
+    for ($i = 0; $i -lt 64; $i++) {
+        $p = Get-CimInstance Win32_Process -Filter "ProcessId=$current" -ErrorAction SilentlyContinue
+        if (-not $p) {
+            return $false
+        }
+        if ($p.Name -ieq $Name) {
+            return $true
+        }
+        $parent = [int]$p.ParentProcessId
+        if ($parent -le 0 -or $parent -eq $current) {
+            return $false
+        }
+        $current = $parent
     }
-    Step "dry run: would backup to $Bak, replace $To, then start it"
+    return $false
+}
+
+if ($DryRun) {
+    Step "dry run: would backup $targetExe to $bak"
+    Step "dry run: would run `"$Setup`" /S silently (setup starts $targetExe)"
     exit 0
 }
 
-# 1) Stop the running instance (only the one at the target exe path).
-$running = @(Get-TargetProcesses)
-if ($running.Count -gt 0) {
-    Step "stopping running instance (pid $((($running | ForEach-Object { $_.ProcessId }) -join ' ')))"
-    Stop-TargetProcesses
-    if (@(Get-TargetProcesses).Count -gt 0) {
-        Fail "could not stop the running instance"
-    }
-}
-
-# 2) Back up the current exe (rolling single copy).
-if (Test-Path -LiteralPath $To -PathType Leaf) {
-    Copy-Item -LiteralPath $To -Destination $Bak -Force
-    Step "backup: $Bak"
-}
-
-# 3) Replace the exe, retrying briefly in case Windows still holds the file.
-$fromHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $From).Hash
-$replaced = $false
-for ($n = 1; $n -le 5; $n++) {
+# Running from a TermDeck terminal: the installer kills TermDeck's process tree
+# (and its ConPTY job object), which would kill this script and the setup.
+# Relaunch as a detached worker through WMI and exit so the upgrade survives.
+if (-not $Detached -and (Test-AncestorProcess "$assemblyName.exe")) {
+    $workerLog = Join-Path $ReleaseDir 'upgrade.log'
+    $psExe = (Get-Process -Id $PID).Path
+    $workerArgs = @(
+        '-NoProfile',
+        '-WindowStyle', 'Hidden',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', "`"$PSCommandPath`"",
+        '-ReleaseDir', "`"$ReleaseDir`"",
+        '-Setup', "`"$Setup`"",
+        '-Detached',
+        '-LogPath', "`"$workerLog`""
+    ) -join ' '
+    $cmdLine = "`"$psExe`" $workerArgs"
     try {
-        Copy-Item -LiteralPath $From -Destination $To -Force
-        $toHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $To).Hash
-        if ($toHash -eq $fromHash) {
-            $replaced = $true
-            break
+        $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+            CommandLine = $cmdLine
+            CurrentDirectory = $root
         }
     } catch {
-        # Retry while the old process releases the file
+        Fail "failed to launch detached upgrade worker: $($_.Exception.Message)"
     }
-    Start-Sleep -Seconds 1
-}
-if (-not $replaced) {
-    if (Test-Path -LiteralPath $Bak -PathType Leaf) {
-        Copy-Item -LiteralPath $Bak -Destination $To -Force
-        Step "restored old exe after failed copy"
+    if (-not $result -or $result.ReturnValue -ne 0) {
+        $code = if ($result) { $result.ReturnValue } else { 'unknown' }
+        Fail "failed to launch detached upgrade worker (Win32_Process.Create returned $code)"
     }
-    Fail "replace failed (target may be locked): $To"
+    Step "running inside $assemblyName; upgrade continues in background (pid $($result.ProcessId))"
+    Step "log: $workerLog"
+    Step "this terminal will close when the installer restarts $assemblyName"
+    exit 0
 }
-Step "replaced: $To"
+
+# 1) Back up the current exe (rolling single copy).
+if (Test-Path -LiteralPath $targetExe -PathType Leaf) {
+    Copy-Item -LiteralPath $targetExe -Destination $bak -Force
+    Step "backup: $bak"
+}
+
+# 2) Run the NSIS installer silently. It closes the running instance, replaces
+#    the files and updates shortcuts / uninstall registry keys.
+Step "running silent install: $Setup /S"
+try {
+    # Do NOT use Start-Process -Wait: it also waits for child processes, and the
+    # setup starts the new TermDeck.exe, which never exits. Wait only for setup.
+    $setupProc = Start-Process -FilePath $Setup -ArgumentList '/S' -PassThru
+    $setupProc.WaitForExit()
+    $setupExit = $setupProc.ExitCode
+} catch {
+    Fail "failed to start setup: $($_.Exception.Message)"
+}
+if ($setupExit -ne 0) {
+    if (Restore-Backup) {
+        Step "restored old exe after setup failure"
+    }
+    Fail "setup failed with exit code $setupExit"
+}
+
+# 3) Verify the installed exe exists and matches the published build.
+$installDir = Get-InstallDir
+$targetExe = Join-Path $installDir "$assemblyName.exe"
+if (-not (Test-Path -LiteralPath $targetExe -PathType Leaf)) {
+    if (Restore-Backup) {
+        Step "restored old exe after missing target"
+    }
+    Fail "installed exe not found: $targetExe"
+}
+if (Test-Path -LiteralPath $appExe -PathType Leaf) {
+    $expectedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appExe).Hash
+    $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $targetExe).Hash
+    if ($expectedHash -ne $actualHash) {
+        if (Restore-Backup) {
+            Step "restored old exe after hash mismatch"
+        }
+        Fail "installed exe does not match the published build: $targetExe"
+    }
+}
+Step "installed: $targetExe"
 
 # 4) Start the new version. On failure roll back to the backup and start it.
 if (Start-Target) {
@@ -157,20 +276,15 @@ if (Start-Target) {
 }
 
 Step "start failed, rolling back"
-if (Test-Path -LiteralPath $Bak -PathType Leaf) {
-    try {
-        Copy-Item -LiteralPath $Bak -Destination $To -Force
-    } catch {
-        Fail "rollback copy failed; backup is at $Bak"
-    }
-    $proc = Start-Process -FilePath $To -WorkingDirectory $ToDir -PassThru
+if (Restore-Backup) {
+    $proc = Start-Process -FilePath $targetExe -WorkingDirectory $installDir -PassThru
     Start-Sleep -Seconds 3
     if (-not $proc.HasExited) {
         Step "rolled back to previous version (pid $($proc.Id))"
     } else {
-        Fail "rollback start failed; backup is at $Bak"
+        Fail "rollback start failed; backup is at $bak"
     }
 } else {
-    Fail "start failed and no backup exists: $To"
+    Fail "start failed and no backup exists: $targetExe"
 }
 exit 1
