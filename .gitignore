@@ -20,3 +20,6 @@ termdeck-*.log
 .vs/
 .idea/
 *.stackdump
+
+# Release zip
+TermDeck-*.zip
