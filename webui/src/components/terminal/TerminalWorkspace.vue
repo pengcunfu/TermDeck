@@ -420,6 +420,17 @@ function shellName(shellId?: string) {
 .claude-btn:hover {
   background: rgba(163, 113, 247, 0.24);
 }
+/* 浅色主题下加深 Claude 按钮配色 */
+html[data-theme='light'] .claude-btn {
+  border-color: rgba(91, 33, 182, 0.55);
+  background: rgba(91, 33, 182, 0.14);
+}
+html[data-theme='light'] .claude-btn:hover {
+  background: rgba(91, 33, 182, 0.26);
+}
+html[data-theme='light'] .tab-actions {
+  opacity: 0.75;
+}
 .term-body {
   position: relative;
   flex: 1;

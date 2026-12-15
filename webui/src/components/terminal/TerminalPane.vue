@@ -75,6 +75,8 @@ function initTerminal() {
     cursorBlink: true,
     scrollback: 8000,
     allowProposedApi: true,
+    // 浅色主题下自动把对比度不足的前景色调深，保证白底可读
+    minimumContrastRatio: layout.theme === 'dark' ? 1 : 4.5,
     theme: xtermTheme(layout.theme === 'dark'),
   })
   fitAddon = new FitAddon()
@@ -391,7 +393,9 @@ watch(
 watch(
   () => layout.theme,
   (theme) => {
-    if (term) term.options.theme = xtermTheme(theme === 'dark')
+    if (!term) return
+    term.options.theme = xtermTheme(theme === 'dark')
+    term.options.minimumContrastRatio = theme === 'dark' ? 1 : 4.5
   },
 )
 
@@ -592,6 +596,21 @@ onBeforeUnmount(() => {
 }
 .term-pane.claude-attention {
   box-shadow: inset 0 0 0 1px var(--yellow);
+}
+/* 浅色主题下加深状态色背景与边框 */
+html[data-theme='light'] .claude-chip.running {
+  background: rgba(0, 95, 184, 0.14);
+  border-color: rgba(0, 95, 184, 0.5);
+}
+html[data-theme='light'] .claude-chip.attention {
+  border-color: rgba(122, 86, 0, 0.55);
+}
+html[data-theme='light'] .claude-chip.done {
+  background: rgba(20, 108, 46, 0.14);
+  border-color: rgba(20, 108, 46, 0.5);
+}
+html[data-theme='light'] .pane-actions {
+  opacity: 0.75;
 }
 .term-pane.claude-attention .pane-bar {
   background: var(--warn-bg);

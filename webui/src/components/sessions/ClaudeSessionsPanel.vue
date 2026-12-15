@@ -532,6 +532,29 @@ onBeforeUnmount(() => {
   background: var(--bg-active);
   border-color: var(--border-strong);
 }
+/* 浅色主题下加深来源标签与状态色 */
+html[data-theme='light'] .source-tag.src-vscode {
+  background: rgba(0, 95, 184, 0.14);
+  border-color: rgba(0, 95, 184, 0.5);
+}
+html[data-theme='light'] .source-tag.src-cli {
+  background: rgba(20, 108, 46, 0.14);
+  border-color: rgba(20, 108, 46, 0.5);
+}
+html[data-theme='light'] .source-tag.src-desktop {
+  background: rgba(109, 40, 217, 0.14);
+  border-color: rgba(109, 40, 217, 0.5);
+}
+html[data-theme='light'] .act-btn.primary.opened {
+  border-color: rgba(20, 108, 46, 0.5);
+  background: rgba(20, 108, 46, 0.14);
+}
+html[data-theme='light'] .act-btn.primary.opened:hover {
+  background: rgba(20, 108, 46, 0.24);
+}
+html[data-theme='light'] .meta-id {
+  opacity: 0.9;
+}
 .session-actions {
   margin-top: 6px;
   display: flex;

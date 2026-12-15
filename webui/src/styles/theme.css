@@ -37,11 +37,11 @@ html[data-theme='light'] {
   color-scheme: light;
   --el-color-primary: var(--accent);
   --el-color-primary-light-3: var(--accent-hover);
-  --el-color-primary-light-5: #3a8fd6;
-  --el-color-primary-light-7: #8fc1ea;
-  --el-color-primary-light-8: #bddaf2;
-  --el-color-primary-light-9: #e3f0fa;
-  --el-color-primary-dark-2: #00529a;
+  --el-color-primary-light-5: #2e82cc;
+  --el-color-primary-light-7: #7db6e6;
+  --el-color-primary-light-8: #aecfef;
+  --el-color-primary-light-9: #d9e9f8;
+  --el-color-primary-dark-2: #004a8f;
   --el-color-success: var(--green);
   --el-color-warning: var(--yellow);
   --el-color-danger: var(--red);
