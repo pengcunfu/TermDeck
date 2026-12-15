@@ -26,6 +26,7 @@ const workspaces = useWorkspacesStore()
 const layout = useLayoutStore()
 const host = ref<HTMLDivElement>()
 const menu = ref<{ x: number; y: number } | null>(null)
+const menuHasSelection = ref(false)
 const dragOver = ref(false)
 
 let term: Terminal | null = null
@@ -211,11 +212,38 @@ async function renameTerminal() {
 }
 
 function openMenu(event: MouseEvent) {
+  menuHasSelection.value = !!term?.hasSelection()
   menu.value = { x: event.clientX, y: event.clientY }
 }
 
 function closeMenu() {
   menu.value = null
+}
+
+function copySelection() {
+  const selection = term?.getSelection()
+  if (selection) void navigator.clipboard.writeText(selection).catch(() => {})
+  term?.focus()
+}
+
+function pasteClipboard() {
+  void navigator.clipboard
+    .readText()
+    .then((text) => {
+      if (text) term?.paste(text)
+      term?.focus()
+    })
+    .catch(() => {})
+}
+
+function selectAll() {
+  term?.selectAll()
+  term?.focus()
+}
+
+function clearScreen() {
+  term?.clear()
+  term?.focus()
 }
 
 function hasPathDrag(event: DragEvent): boolean {
@@ -367,10 +395,12 @@ onBeforeUnmount(() => {
       :x="menu.x"
       :y="menu.y"
       :items="[
-        { label: '左右分屏', action: () => emit('split', { paneId: leaf.id, dir: 'row' }) },
-        { label: '上下分屏', action: () => emit('split', { paneId: leaf.id, dir: 'col' }) },
-        { label: '重新启动', disabled: leaf.status === 'pending', action: restart },
+        { label: '复制', disabled: !menuHasSelection, action: copySelection },
+        { label: '粘贴', action: pasteClipboard },
+        { label: '全选', action: selectAll },
+        { label: '清空屏幕', action: clearScreen },
         { separator: true },
+        { label: '重新启动', disabled: leaf.status === 'pending', action: restart },
         { label: '重命名终端', action: () => void renameTerminal() },
         { label: '关闭窗格', danger: true, action: () => terminals.closePane(workspaceId, leaf.id) },
       ]"
