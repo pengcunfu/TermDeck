@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { useTerminalsStore, type PaneNode, type TerminalTab } from '@/stores/terminals'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import SplitTree from './SplitTree.vue'
+import ContextMenu from '@/components/common/ContextMenu.vue'
 
 const props = defineProps<{ workspaceId: string }>()
 
 const terminals = useTerminalsStore()
 const workspaces = useWorkspacesStore()
+const tabMenu = ref<{ x: number; y: number; tab: TerminalTab } | null>(null)
 
 const state = computed(() => terminals.byWorkspace[props.workspaceId])
 const tabs = computed(() => state.value?.tabs ?? [])
@@ -60,6 +62,14 @@ function onSplit(payload: { paneId: string; dir: 'row' | 'col' }) {
   if (newLeafId) focusPane(newLeafId)
 }
 
+function openTabMenu(event: MouseEvent, tab: TerminalTab) {
+  tabMenu.value = { x: event.clientX, y: event.clientY, tab }
+}
+
+function closeTabMenu() {
+  tabMenu.value = null
+}
+
 async function renameTab(tab: TerminalTab) {
   try {
     const result = await ElMessageBox.prompt('终端标签名称', '重命名标签', {
@@ -89,7 +99,7 @@ function shellName(shellId?: string) {
           :class="{ active: tab.id === activeTab?.id }"
           :title="tab.title"
           @click="selectTab(tab.id)"
-          @dblclick="renameTab(tab)"
+          @contextmenu.prevent="openTabMenu($event, tab)"
         >
           <span class="tab-dot" :class="{ running: tab.root.type === 'leaf' && tab.root.status === 'running' }"></span>
           <span class="tab-title ellipsis">{{ tab.title }}</span>
@@ -151,6 +161,13 @@ function shellName(shellId?: string) {
         <div class="empty-tip">工作目录：{{ workspaces.active?.path }}</div>
       </div>
     </div>
+    <ContextMenu
+      v-if="tabMenu"
+      :x="tabMenu.x"
+      :y="tabMenu.y"
+      :items="[{ label: '重命名标签', action: () => void renameTab(tabMenu!.tab) }]"
+      @close="closeTabMenu"
+    />
   </div>
 </template>
 

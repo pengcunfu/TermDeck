@@ -279,6 +279,17 @@ export const useTerminalsStore = defineStore('terminals', {
       if (tab && title.trim()) tab.title = title.trim()
     },
 
+    renamePane(wsId: string, paneId: string, title: string) {
+      const state = this.byWorkspace[wsId]
+      const trimmed = title.trim()
+      if (!state || !trimmed) return
+      for (const tab of state.tabs) {
+        walkLeaves(tab.root, (leaf) => {
+          if (leaf.id === paneId) leaf.title = trimmed
+        })
+      }
+    },
+
     setRatio(wsId: string, splitId: string, ratio: number) {
       const state = this.byWorkspace[wsId]
       if (!state) return

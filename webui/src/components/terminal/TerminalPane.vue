@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -11,6 +12,7 @@ import { useWorkspacesStore } from '@/stores/workspaces'
 import { utf8ToBase64 } from '@/utils/base64'
 import { useLayoutStore } from '@/stores/layout'
 import { xtermTheme } from '@/utils/theme'
+import ContextMenu from '@/components/common/ContextMenu.vue'
 
 const props = defineProps<{ workspaceId: string; leaf: PaneLeaf; focused: boolean }>()
 const emit = defineEmits<{
@@ -22,6 +24,7 @@ const terminals = useTerminalsStore()
 const workspaces = useWorkspacesStore()
 const layout = useLayoutStore()
 const host = ref<HTMLDivElement>()
+const menu = ref<{ x: number; y: number } | null>(null)
 
 let term: Terminal | null = null
 let fitAddon: FitAddon | null = null
@@ -186,6 +189,27 @@ function restart() {
   terminals.restartPane(props.workspaceId, props.leaf.id)
 }
 
+async function renameTerminal() {
+  try {
+    const result = await ElMessageBox.prompt('终端名称', '重命名终端', {
+      inputValue: title.value,
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+    })
+    terminals.renamePane(props.workspaceId, props.leaf.id, result.value)
+  } catch {
+    // 取消
+  }
+}
+
+function openMenu(event: MouseEvent) {
+  menu.value = { x: event.clientX, y: event.clientY }
+}
+
+function closeMenu() {
+  menu.value = null
+}
+
 watch(
   () => props.leaf.sessionId,
   (sessionId, oldSessionId) => {
@@ -237,7 +261,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="term-pane" :class="{ focused }" @mousedown="emit('focus', leaf.id)">
+  <div
+    class="term-pane"
+    :class="{ focused }"
+    @mousedown="emit('focus', leaf.id)"
+    @contextmenu.capture.prevent="openMenu"
+  >
     <div class="pane-bar">
       <span class="pane-title ellipsis">{{ title }}</span>
       <span class="pane-actions">
@@ -274,6 +303,13 @@ onBeforeUnmount(() => {
         <button class="overlay-btn" @click.stop="terminals.closePane(workspaceId, leaf.id)">关闭窗格</button>
       </div>
     </div>
+    <ContextMenu
+      v-if="menu"
+      :x="menu.x"
+      :y="menu.y"
+      :items="[{ label: '重命名终端', action: () => void renameTerminal() }]"
+      @close="closeMenu"
+    />
   </div>
 </template>
 
