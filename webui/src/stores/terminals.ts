@@ -1,7 +1,11 @@
 import { defineStore } from 'pinia'
+import { ElNotification } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { base64ToBytes } from '@/utils/base64'
 import type { TerminalSessionInfo } from '@/bridge/contracts'
+import { useWorkspacesStore } from './workspaces'
+
+export type ClaudeState = 'running' | 'attention' | 'done'
 
 export interface PaneLeaf {
   type: 'leaf'
@@ -14,6 +18,10 @@ export interface PaneLeaf {
   claudeSessionId?: string
   /** 从 session.json 恢复的终端（用于旧会话没有 id 时退化为 --continue）。 */
   restored?: boolean
+  /** Claude Code 运行状态：由 hooks 上报，非 Claude 终端为空。 */
+  claudeState?: ClaudeState
+  claudeMessage?: string
+  claudeUpdatedAt?: number
   status: 'pending' | 'running' | 'exited' | 'error'
   exitCode?: number
   error?: string
@@ -115,6 +123,19 @@ function walkLeaves(node: PaneNode, visit: (leaf: PaneLeaf) => void) {
   }
 }
 
+/** 汇总一个节点（标签 / 工作空间）的 Claude 状态，优先级：需要确认 > 运行中 > 已完成。 */
+export function claudeStateOfNode(node: PaneNode | undefined): ClaudeState | undefined {
+  if (!node) return undefined
+  let result: ClaudeState | undefined
+  walkLeaves(node, (leaf) => {
+    if (!leaf.claudeState) return
+    if (leaf.claudeState === 'attention') result = 'attention'
+    else if (leaf.claudeState === 'running' && result !== 'attention') result = 'running'
+    else if (!result) result = 'done'
+  })
+  return result
+}
+
 function serializeNode(node: PaneNode): SerializedNode {
   if (node.type === 'leaf') {
     return {
@@ -184,6 +205,20 @@ export const useTerminalsStore = defineStore('terminals', {
     focusedPane: {} as Record<string, string>,
     eventsBound: false,
   }),
+  getters: {
+    workspaceClaudeState: (state) => (wsId: string): ClaudeState | undefined => {
+      const ws = state.byWorkspace[wsId]
+      if (!ws) return undefined
+      let result: ClaudeState | undefined
+      for (const tab of ws.tabs) {
+        const tabState = claudeStateOfNode(tab.root)
+        if (tabState === 'attention') return 'attention'
+        if (tabState === 'running') result = 'running'
+        else if (tabState === 'done' && !result) result = 'done'
+      }
+      return result
+    },
+  },
   actions: {
     bindEvents() {
       if (this.eventsBound) return
@@ -200,6 +235,96 @@ export const useTerminalsStore = defineStore('terminals', {
       })
       rpc.on('terminal.exit', ({ sessionId, exitCode }) => {
         this.markExited(sessionId, exitCode)
+      })
+      rpc.on('claude.status', ({ sessionId, state, message, notificationType, timestamp }) => {
+        this.applyClaudeStatus(sessionId, state, message, notificationType, timestamp)
+      })
+    },
+
+    applyClaudeStatus(
+      sessionId: string,
+      state: 'running' | 'attention' | 'done' | 'clear',
+      message?: string,
+      notificationType?: string,
+      timestamp?: number,
+    ) {
+      let targetWs = ''
+      let targetTab: TerminalTab | undefined
+      let targetLeaf: PaneLeaf | undefined
+      for (const [wsId, ws] of Object.entries(this.byWorkspace)) {
+        for (const tab of ws.tabs) {
+          walkLeaves(tab.root, (leaf) => {
+            if (leaf.sessionId === sessionId) {
+              targetWs = wsId
+              targetTab = tab
+              targetLeaf = leaf
+            }
+          })
+        }
+      }
+      if (!targetLeaf) return
+      // 异步 hook 的落盘顺序可能与事件顺序不一致，按时间戳丢弃过期事件
+      if (timestamp && targetLeaf.claudeUpdatedAt && timestamp < targetLeaf.claudeUpdatedAt) return
+      if (timestamp) targetLeaf.claudeUpdatedAt = timestamp
+      if (state === 'clear') {
+        targetLeaf.claudeState = undefined
+        targetLeaf.claudeMessage = undefined
+        return
+      }
+      const previous = targetLeaf.claudeState
+      const displayMessage =
+        state === 'attention' && notificationType === 'permission_request' && message
+          ? `请求使用工具：${message}`
+          : message
+      targetLeaf.claudeState = state
+      targetLeaf.claudeMessage = state === 'running' ? undefined : displayMessage || undefined
+      if (state === 'running' || previous === state) return
+
+      // 用户当前看不到该终端时才做外部提醒（任务栏闪烁 / 提示音 / 通知）
+      const workspaces = useWorkspacesStore()
+      const visible =
+        targetWs === workspaces.activeId &&
+        this.activeTab(targetWs)?.id === targetTab?.id &&
+        document.hasFocus()
+      if (visible) return
+
+      const ws = workspaces.workspaces.find((w) => w.id === targetWs)
+      const paneName = targetLeaf.title || targetLeaf.command || 'Claude'
+      const title = state === 'attention' ? 'Claude Code 需要确认' : 'Claude Code 运行完成'
+      const body = displayMessage
+        ? `${paneName}：${displayMessage}`
+        : `${ws?.name ? `${ws.name} · ` : ''}${paneName}`
+      void rpc.invoke('window.notify', { kind: state, title, body }).catch(() => {})
+      ElNotification({
+        title,
+        message: body,
+        type: state === 'attention' ? 'warning' : 'success',
+        duration: state === 'attention' ? 6000 : 4000,
+        position: 'bottom-right',
+      })
+    },
+
+    acknowledgePane(paneId: string) {
+      for (const ws of Object.values(this.byWorkspace)) {
+        for (const tab of ws.tabs) {
+          walkLeaves(tab.root, (leaf) => {
+            if (leaf.id === paneId && (leaf.claudeState === 'attention' || leaf.claudeState === 'done')) {
+              leaf.claudeState = undefined
+              leaf.claudeMessage = undefined
+            }
+          })
+        }
+      }
+    },
+
+    acknowledgeVisible(wsId: string) {
+      const tab = this.activeTab(wsId)
+      if (!tab) return
+      walkLeaves(tab.root, (leaf) => {
+        if (leaf.claudeState === 'attention' || leaf.claudeState === 'done') {
+          leaf.claudeState = undefined
+          leaf.claudeMessage = undefined
+        }
       })
     },
 
@@ -429,6 +554,9 @@ export const useTerminalsStore = defineStore('terminals', {
               leaf.status = info.exited ? 'exited' : 'running'
               leaf.exitCode = info.exitCode
               leaf.error = undefined
+              leaf.claudeState = undefined
+              leaf.claudeMessage = undefined
+              leaf.claudeUpdatedAt = undefined
               if (!leaf.title) leaf.title = info.title
             }
           })
@@ -473,6 +601,9 @@ export const useTerminalsStore = defineStore('terminals', {
             leaf.status = 'pending'
             leaf.exitCode = undefined
             leaf.error = undefined
+            leaf.claudeState = undefined
+            leaf.claudeMessage = undefined
+            leaf.claudeUpdatedAt = undefined
           }
         })
       }
@@ -485,6 +616,9 @@ export const useTerminalsStore = defineStore('terminals', {
             if (leaf.sessionId === sessionId) {
               leaf.status = 'exited'
               leaf.exitCode = exitCode
+              leaf.claudeState = undefined
+              leaf.claudeMessage = undefined
+              leaf.claudeUpdatedAt = undefined
             }
           })
         }

@@ -19,6 +19,7 @@ public static class CoreServices
     public static void Initialize()
     {
         AppPaths.EnsureDirectories();
+        ClaudeHookSetup.EnsureInstalled();
         Workspaces = new WorkspaceService();
         Terminals = new TerminalManager();
         Files = new WorkspaceFileService();

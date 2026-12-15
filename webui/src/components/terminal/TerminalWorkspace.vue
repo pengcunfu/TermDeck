@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { useTerminalsStore, type PaneNode, type TerminalTab } from '@/stores/terminals'
+import { claudeStateOfNode, useTerminalsStore, type PaneNode, type TerminalTab } from '@/stores/terminals'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import SplitTree from './SplitTree.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
@@ -41,11 +41,36 @@ const focusedPaneId = computed(() => {
 
 function focusPane(paneId: string) {
   terminals.setFocusedPane(props.workspaceId, paneId)
+  terminals.acknowledgePane(paneId)
 }
 
 function selectTab(tabId: string) {
   terminals.setActiveTab(props.workspaceId, tabId)
   terminals.setFocusedPane(props.workspaceId, terminals.firstLeafId(props.workspaceId))
+  terminals.acknowledgeVisible(props.workspaceId)
+}
+
+function tabClaudeState(tab: TerminalTab) {
+  return claudeStateOfNode(tab.root)
+}
+
+function tabClaudeLabel(tab: TerminalTab): string {
+  switch (tabClaudeState(tab)) {
+    case 'running':
+      return 'Claude Code 运行中'
+    case 'attention':
+      return 'Claude Code 需要确认'
+    case 'done':
+      return 'Claude Code 运行完成'
+    default:
+      return ''
+  }
+}
+
+function tabDotClass(tab: TerminalTab) {
+  const state = tabClaudeState(tab)
+  if (state) return `claude-${state}`
+  return tab.root.type === 'leaf' && tab.root.status === 'running' ? 'running' : ''
 }
 
 function newTab(shellId?: string) {
@@ -179,7 +204,7 @@ function shellName(shellId?: string) {
           :key="tab.id"
           class="tab"
           :class="[{ active: tab.id === activeTab?.id, dragging: dragTabId === tab.id }, tabDropClass(tab.id)]"
-          :title="tab.title"
+          :title="tabClaudeLabel(tab) ? `${tab.title} · ${tabClaudeLabel(tab)}` : tab.title"
           draggable="true"
           @click="selectTab(tab.id)"
           @mousedown.middle.prevent="terminals.closeTab(workspaceId, tab.id)"
@@ -189,7 +214,7 @@ function shellName(shellId?: string) {
           @drop="onTabDrop($event, tab)"
           @dragend="onTabDragEnd"
         >
-          <span class="tab-dot" :class="{ running: tab.root.type === 'leaf' && tab.root.status === 'running' }"></span>
+          <span class="tab-dot" :class="tabDotClass(tab)"></span>
           <span class="tab-title ellipsis">{{ tab.title }}</span>
           <button class="tab-close" title="关闭标签" @click.stop="terminals.closeTab(workspaceId, tab.id)">
             <svg width="10" height="10" viewBox="0 0 10 10">
@@ -337,6 +362,28 @@ function shellName(shellId?: string) {
 }
 .tab-dot.running {
   background: var(--green);
+}
+.tab-dot.claude-running {
+  background: var(--icon-blue);
+  animation: tab-dot-pulse 1.1s ease-in-out infinite;
+}
+.tab-dot.claude-attention {
+  background: var(--yellow);
+  animation: tab-dot-pulse 0.9s ease-in-out infinite;
+}
+.tab-dot.claude-done {
+  background: var(--green);
+}
+@keyframes tab-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.7);
+  }
 }
 .tab-title {
   flex: 1;

@@ -50,7 +50,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
     },
     async update(
       id: string,
-      patch: { name?: string; color?: string; shellId?: string; startupCommand?: string },
+      patch: { name?: string; color?: string; icon?: string; shellId?: string; startupCommand?: string },
     ) {
       const updated = await rpc.invoke('workspace.update', { id, ...patch })
       const index = this.workspaces.findIndex((w) => w.id === id)

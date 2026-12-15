@@ -13,6 +13,13 @@ const files = useFilesStore()
 const git = useGitStore()
 
 const menu = reactive({ visible: false, x: 0, y: 0, workspaceId: '' })
+const iconEditor = reactive({
+  visible: false,
+  workspaceId: '',
+  icon: '',
+  color: '#4c8dff',
+  saving: false,
+})
 const drag = reactive({
   id: '',
   targetId: '',
@@ -20,8 +27,56 @@ const drag = reactive({
 })
 let suppressClick = false
 
+const iconPresets = [
+  '🚀', '💻', '🧩', '📦', '🛠️', '🎨', '📝', '📚',
+  '🐛', '🔧', '⚙️', '🌐', '🗄️', '🧪', '📊', '🔍',
+  '💡', '🧠', '🏠', '⭐', '🔥', '🌱', '🎮', '📱',
+  '🖥️', '🔒', '☁️', '🧰', '📁', '🎯', '🧭', '⚡',
+]
+const colorPresets = [
+  '#4c8dff', '#3fb950', '#d29922', '#a371f7',
+  '#f778ba', '#39c5cf', '#f85149', '#e3853a',
+]
+
 function initial(name: string): string {
   return (name || '?').trim().slice(0, 1).toUpperCase()
+}
+
+function normalizeIcon(raw: string): string {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) return ''
+  try {
+    const Segmenter = (Intl as unknown as {
+      Segmenter?: new (locale: string, options: { granularity: 'grapheme' }) => {
+        segment(input: string): Iterable<{ segment: string }>
+      }
+    }).Segmenter
+    if (Segmenter) {
+      const segments = Array.from(new Segmenter('zh', { granularity: 'grapheme' }).segment(trimmed), (s) => s.segment)
+      return segments.slice(0, 4).join('')
+    }
+  } catch {
+    // 退化为按码点截断
+  }
+  return Array.from(trimmed).slice(0, 4).join('')
+}
+
+function claudeLabel(wsId: string): string {
+  switch (terminals.workspaceClaudeState(wsId)) {
+    case 'running':
+      return 'Claude Code 运行中'
+    case 'attention':
+      return 'Claude Code 需要确认'
+    case 'done':
+      return 'Claude Code 运行完成'
+    default:
+      return ''
+  }
+}
+
+function wsTitle(ws: Workspace): string {
+  const status = claudeLabel(ws.id)
+  return `${ws.name}\n${ws.path}${status ? `\n${status}` : ''}`
 }
 
 function onDragStart(event: DragEvent, ws: Workspace) {
@@ -131,6 +186,38 @@ function closeMenu() {
   menu.visible = false
 }
 
+function openIconEditor() {
+  const ws = workspaces.workspaces.find((w) => w.id === menu.workspaceId)
+  closeMenu()
+  if (!ws) return
+  iconEditor.workspaceId = ws.id
+  iconEditor.icon = ws.icon || ''
+  iconEditor.color = ws.color || '#4c8dff'
+  iconEditor.visible = true
+}
+
+async function saveIcon() {
+  const ws = workspaces.workspaces.find((w) => w.id === iconEditor.workspaceId)
+  if (!ws) {
+    iconEditor.visible = false
+    return
+  }
+  const icon = normalizeIcon(iconEditor.icon)
+  if ((ws.icon || '') === icon && (ws.color || '#4c8dff') === iconEditor.color) {
+    iconEditor.visible = false
+    return
+  }
+  iconEditor.saving = true
+  try {
+    await workspaces.update(ws.id, { icon, color: iconEditor.color })
+    iconEditor.visible = false
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    iconEditor.saving = false
+  }
+}
+
 async function startRename() {
   const ws = workspaces.workspaces.find((w) => w.id === menu.workspaceId)
   closeMenu()
@@ -195,7 +282,7 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
             ((drag.targetId === ws.id && drag.pos === 'after') ||
               (!drag.targetId && drag.pos === 'end' && index === workspaces.workspaces.length - 1)),
         }"
-        :title="`${ws.name}\n${ws.path}`"
+        :title="wsTitle(ws)"
         draggable="true"
         @click="onItemClick(ws.id)"
         @contextmenu.prevent="openMenu($event, ws)"
@@ -204,7 +291,17 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
         @drop.prevent.stop="onDrop"
         @dragend="onDragEnd"
       >
-        <span class="avatar" :style="{ background: ws.color || '#4c8dff' }">{{ initial(ws.name) }}</span>
+        <span class="avatar" :class="{ emoji: !!ws.icon }" :style="{ background: ws.color || '#4c8dff' }">{{
+          ws.icon || initial(ws.name)
+        }}</span>
+        <span
+          v-if="terminals.workspaceClaudeState(ws.id)"
+          class="ws-claude-badge"
+          :class="terminals.workspaceClaudeState(ws.id)"
+        >
+          <template v-if="terminals.workspaceClaudeState(ws.id) === 'attention'">!</template>
+          <template v-else-if="terminals.workspaceClaudeState(ws.id) === 'done'">✓</template>
+        </span>
       </div>
     </div>
     <button class="add-btn" title="添加项目文件夹" @click="addWorkspace">
@@ -214,9 +311,87 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
     </button>
 
     <div v-if="menu.visible" class="ctx-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @mousedown.stop>
+      <button @click="openIconEditor">设置图标</button>
       <button @click="startRename">重命名</button>
       <button class="danger" @click="removeWorkspace">移除工作空间</button>
     </div>
+
+    <el-dialog
+      v-model="iconEditor.visible"
+      title="工作空间图标"
+      width="400px"
+      append-to-body
+      :close-on-click-modal="true"
+    >
+      <div class="icon-editor">
+        <div class="icon-preview-row">
+          <span
+            class="avatar preview"
+            :class="{ emoji: !!normalizeIcon(iconEditor.icon) }"
+            :style="{ background: iconEditor.color || '#4c8dff' }"
+            >{{
+              normalizeIcon(iconEditor.icon) ||
+              initial(workspaces.workspaces.find((w) => w.id === iconEditor.workspaceId)?.name || '?')
+            }}</span
+          >
+          <div class="icon-preview-info">
+            <div class="icon-preview-name">
+              {{ workspaces.workspaces.find((w) => w.id === iconEditor.workspaceId)?.name || '' }}
+            </div>
+            <div class="icon-preview-hint">未设置图标时显示名称首字母</div>
+          </div>
+        </div>
+
+        <div class="editor-label">选择图标</div>
+        <div class="icon-grid">
+          <button
+            v-for="item in iconPresets"
+            :key="item"
+            type="button"
+            class="icon-cell"
+            :class="{ selected: normalizeIcon(iconEditor.icon) === item }"
+            @click="iconEditor.icon = item"
+          >
+            {{ item }}
+          </button>
+        </div>
+        <div class="icon-custom-row">
+          <input
+            v-model="iconEditor.icon"
+            class="icon-input"
+            type="text"
+            maxlength="16"
+            placeholder="自定义 emoji 或短文字"
+            @keyup.enter="saveIcon"
+          />
+          <button type="button" class="ghost-btn" @click="iconEditor.icon = ''">使用首字母</button>
+        </div>
+
+        <div class="editor-label">背景颜色</div>
+        <div class="color-row">
+          <button
+            v-for="item in colorPresets"
+            :key="item"
+            type="button"
+            class="color-cell"
+            :class="{ selected: iconEditor.color.toLowerCase() === item }"
+            :style="{ background: item }"
+            :title="item"
+            @click="iconEditor.color = item"
+          />
+          <label class="color-custom" title="自定义颜色">
+            <input v-model="iconEditor.color" type="color" />
+            <span :style="{ background: iconEditor.color }" />
+          </label>
+        </div>
+      </div>
+      <template #footer>
+        <button type="button" class="dialog-btn" @click="iconEditor.visible = false">取消</button>
+        <button type="button" class="dialog-btn primary" :disabled="iconEditor.saving" @click="saveIcon">
+          {{ iconEditor.saving ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </el-dialog>
   </aside>
 </template>
 
@@ -290,9 +465,55 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
   justify-content: center;
   opacity: 0.85;
 }
+.avatar.emoji {
+  font-weight: 400;
+  font-size: 17px;
+  line-height: 1;
+  font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+}
 .ws-item.active .avatar {
   opacity: 1;
   box-shadow: 0 0 0 2px var(--bg-activity), 0 0 0 3.5px var(--accent);
+}
+.ws-claude-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  border: 1.5px solid var(--bg-activity);
+  box-sizing: content-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  pointer-events: none;
+}
+.ws-claude-badge.running {
+  background: var(--icon-blue);
+  animation: ws-badge-pulse 1.1s ease-in-out infinite;
+}
+.ws-claude-badge.attention {
+  background: var(--yellow);
+  color: #1f1f1f;
+  animation: ws-badge-pulse 0.9s ease-in-out infinite;
+}
+.ws-claude-badge.done {
+  background: var(--green);
+}
+@keyframes ws-badge-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 .add-btn {
   width: 34px;
@@ -340,5 +561,184 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
 .ctx-menu button.danger:hover {
   background: var(--danger-soft);
   color: var(--red-text);
+}
+.icon-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.icon-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-panel-2);
+  border: 1px solid var(--border-subtle);
+}
+.avatar.preview {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  font-size: 16px;
+  opacity: 1;
+  flex-shrink: 0;
+}
+.avatar.preview.emoji {
+  font-size: 22px;
+}
+.icon-preview-info {
+  min-width: 0;
+}
+.icon-preview-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.icon-preview-hint {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.editor-label {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+}
+.icon-cell {
+  width: 100%;
+  aspect-ratio: 1;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+}
+.icon-cell:hover {
+  background: var(--bg-hover);
+}
+.icon-cell.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.icon-custom-row {
+  display: flex;
+  gap: 8px;
+}
+.icon-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input, var(--bg-panel-2));
+  color: var(--text);
+  font-size: 12.5px;
+  outline: none;
+}
+.icon-input:focus {
+  border-color: var(--accent);
+}
+.ghost-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ghost-btn:hover {
+  background: var(--bg-hover);
+}
+.color-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.color-cell {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  outline: none;
+}
+.color-cell.selected {
+  border-color: var(--text);
+  box-shadow: 0 0 0 1px var(--bg-panel-2) inset;
+}
+.color-custom {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px dashed var(--border-strong);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.color-custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  padding: 0;
+  border: none;
+}
+.color-custom span {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+.dialog-btn {
+  height: 30px;
+  padding: 0 14px;
+  margin-left: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.dialog-btn:hover {
+  background: var(--bg-hover);
+}
+.dialog-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.dialog-btn.primary:hover {
+  background: var(--accent-hover);
+}
+.dialog-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 </style>

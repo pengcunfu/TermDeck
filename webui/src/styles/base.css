@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'Seti';
+  src: url('../assets/fonts/seti.woff') format('woff');
+  font-weight: normal;
+  font-style: normal;
+  font-display: block;
+}
+
 * {
   box-sizing: border-box;
 }

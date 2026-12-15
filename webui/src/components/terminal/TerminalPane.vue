@@ -8,6 +8,7 @@ import '@xterm/xterm/css/xterm.css'
 import { rpc } from '@/bridge/rpc'
 import { registerTerminalWriter, useTerminalsStore, type PaneLeaf } from '@/stores/terminals'
 import { useWorkspacesStore } from '@/stores/workspaces'
+import { useAppStore } from '@/stores/app'
 import { utf8ToBase64 } from '@/utils/base64'
 import { useLayoutStore } from '@/stores/layout'
 import { xtermTheme } from '@/utils/theme'
@@ -23,6 +24,7 @@ const emit = defineEmits<{
 
 const terminals = useTerminalsStore()
 const workspaces = useWorkspacesStore()
+const app = useAppStore()
 const layout = useLayoutStore()
 const host = ref<HTMLDivElement>()
 const menu = ref<{ x: number; y: number } | null>(null)
@@ -50,6 +52,19 @@ const title = computed(() => {
 
 const showPending = computed(() => props.leaf.status === 'pending' && !props.leaf.sessionId)
 const showExited = computed(() => props.leaf.status === 'exited' || props.leaf.status === 'error')
+
+const claudeStatusText = computed(() => {
+  switch (props.leaf.claudeState) {
+    case 'running':
+      return '运行中'
+    case 'attention':
+      return '需要确认'
+    case 'done':
+      return '已完成'
+    default:
+      return ''
+  }
+})
 
 function initTerminal() {
   if (!host.value || term) return
@@ -81,6 +96,9 @@ function initTerminal() {
   }
 
   term.onData((data) => {
+    if (props.leaf.claudeState === 'attention' || props.leaf.claudeState === 'done') {
+      terminals.acknowledgePane(props.leaf.id)
+    }
     inputBuffer += data
     if (!inputTimer) inputTimer = window.setTimeout(flushInput, 8)
   })
@@ -96,6 +114,13 @@ function initTerminal() {
       void pasteFromClipboard()
       return false
     }
+    if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.code === 'KeyV') {
+      // Ctrl+V 交给统一粘贴逻辑：纯图片剪贴板在 Claude Code 中发送 Alt+V；
+      // preventDefault 阻止浏览器默认 paste 事件，避免文本被粘贴两次
+      event.preventDefault()
+      void pasteFromClipboard()
+      return false
+    }
     return true
   })
 
@@ -103,31 +128,32 @@ function initTerminal() {
   resizeObserver.observe(host.value)
 }
 
-// xterm 的 IME 组合串（composition-view）默认 nowrap 且定位在光标处，
-// 长句会向右溢出屏幕且不换行：这里允许换行，并在接近右缘时按剩余空间收窄
+// xterm 的 IME 组合串（composition-view）固定显示在光标处且单行不换行，
+// 光标靠近右缘或底缘时会溢出面板：这里在组合期间把整个组合串平移回
+// 面板可视范围内，保持单行完整显示（不换行，避免折行后被裁剪）
 function setupCompositionFix(t: Terminal) {
   const textarea = t.textarea
   if (!textarea) return
   const getView = () => host.value?.querySelector<HTMLElement>('.composition-view') ?? null
-  const clamp = () => {
+  const reposition = () => {
     const view = getView()
     const hostEl = host.value
     if (!view || !hostEl) return
-    view.style.maxWidth = ''
+    view.style.transform = ''
     const hostRect = hostEl.getBoundingClientRect()
     const viewRect = view.getBoundingClientRect()
-    const rightLimit = hostRect.right - 4
-    if (viewRect.right > rightLimit) {
-      const avail = rightLimit - viewRect.left
-      if (avail > 60) view.style.maxWidth = `${avail}px`
+    const dx = Math.max(hostRect.left - viewRect.left, Math.min(0, hostRect.right - 6 - viewRect.right))
+    const dy = Math.min(0, hostRect.bottom - 2 - viewRect.bottom)
+    if (dx < 0 || dy < 0) {
+      view.style.transform = `translate(${dx}px, ${dy}px)`
     }
   }
-  const scheduleClamp = () => requestAnimationFrame(clamp)
-  textarea.addEventListener('compositionstart', scheduleClamp)
-  textarea.addEventListener('compositionupdate', scheduleClamp)
+  const scheduleReposition = () => requestAnimationFrame(reposition)
+  textarea.addEventListener('compositionstart', scheduleReposition)
+  textarea.addEventListener('compositionupdate', scheduleReposition)
   textarea.addEventListener('compositionend', () => {
     const view = getView()
-    if (view) view.style.maxWidth = ''
+    if (view) view.style.transform = ''
   })
 }
 
@@ -196,7 +222,12 @@ async function spawn() {
   lastCols = cols
   lastRows = rows
   const claude = props.leaf.command
-    ? prepareClaudeCommand(props.leaf.command, props.leaf.claudeSessionId, !!props.leaf.restored)
+    ? prepareClaudeCommand(
+        props.leaf.command,
+        props.leaf.claudeSessionId,
+        !!props.leaf.restored,
+        app.info?.claudeHooksSettings,
+      )
     : null
   try {
     const info = await rpc.invoke('terminal.create', {
@@ -401,7 +432,13 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="term-pane"
-    :class="{ focused, 'drag-over': dragOver }"
+    :class="{
+      focused,
+      'drag-over': dragOver,
+      'claude-running': leaf.claudeState === 'running',
+      'claude-attention': leaf.claudeState === 'attention',
+      'claude-done': leaf.claudeState === 'done',
+    }"
     @mousedown="emit('focus', leaf.id)"
     @contextmenu.capture.prevent="openMenu"
     @dragover="onDragOver"
@@ -410,6 +447,14 @@ onBeforeUnmount(() => {
   >
     <div class="pane-bar">
       <span class="pane-title ellipsis">{{ title }}</span>
+      <span
+        v-if="leaf.claudeState"
+        class="claude-chip"
+        :class="leaf.claudeState"
+        :title="leaf.claudeMessage || claudeStatusText"
+      >
+        <span class="claude-chip-dot"></span>{{ claudeStatusText }}
+      </span>
       <span class="pane-actions">
         <button class="pane-btn" title="左右分屏 (Ctrl+Shift+5)" @click.stop="emit('split', { paneId: leaf.id, dir: 'row' })">
           <svg width="12" height="12" viewBox="0 0 12 12">
@@ -507,6 +552,65 @@ onBeforeUnmount(() => {
   min-width: 0;
   flex: 1;
 }
+.claude-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.claude-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.claude-chip.running {
+  color: var(--icon-blue);
+  background: rgba(79, 156, 249, 0.12);
+  border-color: rgba(79, 156, 249, 0.3);
+}
+.claude-chip.running .claude-chip-dot {
+  animation: claude-pulse 1.1s ease-in-out infinite;
+}
+.claude-chip.attention {
+  color: var(--yellow);
+  background: var(--warn-bg);
+  border-color: rgba(204, 167, 0, 0.45);
+}
+.claude-chip.attention .claude-chip-dot {
+  animation: claude-pulse 0.9s ease-in-out infinite;
+}
+.claude-chip.done {
+  color: var(--green);
+  background: rgba(115, 201, 145, 0.12);
+  border-color: rgba(115, 201, 145, 0.35);
+}
+.term-pane.claude-attention {
+  box-shadow: inset 0 0 0 1px var(--yellow);
+}
+.term-pane.claude-attention .pane-bar {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+@keyframes claude-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+}
 .pane-actions {
   display: flex;
   gap: 1px;
@@ -547,12 +651,6 @@ onBeforeUnmount(() => {
 }
 .term-host :deep(.xterm) {
   height: 100%;
-}
-/* IME 组合串允许换行（覆盖 xterm 默认的 nowrap） */
-.term-host :deep(.composition-view) {
-  white-space: pre-wrap;
-  word-break: break-all;
-  line-height: 1.25;
 }
 .term-pending {
   position: absolute;

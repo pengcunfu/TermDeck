@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.IO;
+using System.Media;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using TermDeck.Core;
 using TermDeck.Host.Infrastructure;
 using TermDeck.Host.WebView;
@@ -24,6 +27,23 @@ public partial class WebShellWindow : Window
     private bool _allowClose;
     private string? _lastFailure;
 
+    private const uint FlashAll = 0x00000003;
+    private const uint FlashTimerNoForeground = 0x0000000C;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FlashWindowInfo
+    {
+        public uint Size;
+        public IntPtr Hwnd;
+        public uint Flags;
+        public uint Count;
+        public uint Timeout;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FlashWindowEx(ref FlashWindowInfo info);
+
     public WebShellWindow()
     {
         InitializeComponent();
@@ -32,6 +52,7 @@ public partial class WebShellWindow : Window
 
         SourceInitialized += (_, _) => FramelessWindowFrame.Apply(this);
         StateChanged += (_, _) => PostWindowState();
+        Activated += (_, _) => StopTaskbarFlash();
 
         // 无边框窗口去掉系统标题栏后，WindowStartupLocation 的居中会包含不存在的标题栏
         // 高度，导致窗口偏下；这里按工作区手动居中。
@@ -79,6 +100,54 @@ public partial class WebShellWindow : Window
     }
 
     public void CloseWindow() => Close();
+
+    /// <summary>Claude Code 需要确认或运行完成时：不在前台则闪烁任务栏，并播放提示音。</summary>
+    public void NotifyWindow(string kind, string title, string body)
+    {
+        if (!IsActive || WindowState == WindowState.Minimized)
+            FlashTaskbar();
+        try
+        {
+            if (string.Equals(kind, "attention", StringComparison.OrdinalIgnoreCase))
+                SystemSounds.Exclamation.Play();
+            else
+                SystemSounds.Asterisk.Play();
+        }
+        catch
+        {
+            // 无音频设备等情况忽略
+        }
+    }
+
+    private void FlashTaskbar()
+    {
+        IntPtr handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero)
+            return;
+        var info = new FlashWindowInfo
+        {
+            Size = (uint)Marshal.SizeOf<FlashWindowInfo>(),
+            Hwnd = handle,
+            Flags = FlashAll | FlashTimerNoForeground,
+            Count = uint.MaxValue,
+            Timeout = 0,
+        };
+        FlashWindowEx(ref info);
+    }
+
+    private void StopTaskbarFlash()
+    {
+        IntPtr handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero)
+            return;
+        var info = new FlashWindowInfo
+        {
+            Size = (uint)Marshal.SizeOf<FlashWindowInfo>(),
+            Hwnd = handle,
+            Flags = 0,
+        };
+        FlashWindowEx(ref info);
+    }
 
     /// <summary>由 bridge 在 RPC 返回后调度，避免消息处理期间进入模态移动循环。</summary>
     public void BeginWindowDrag() => FramelessWindowFrame.BeginDrag(this);

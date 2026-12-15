@@ -224,12 +224,20 @@ public class WorkspaceServiceTests
 
         added.Name = "改名";
         added.StartupCommand = "claude";
+        added.Icon = "🚀";
+        added.Color = "#f85149";
         service.Update(added);
 
         var reloaded = new WorkspaceService(store);
         var item = Assert.Single(reloaded.List());
         Assert.Equal("改名", item.Name);
         Assert.Equal("claude", item.StartupCommand);
+        Assert.Equal("🚀", item.Icon);
+        Assert.Equal("#f85149", item.Color);
+
+        item.Icon = "";
+        reloaded.Update(item);
+        Assert.Null(Assert.Single(new WorkspaceService(store).List()).Icon);
 
         reloaded.Remove(item.Id);
         Assert.Empty(new WorkspaceService(store).List());

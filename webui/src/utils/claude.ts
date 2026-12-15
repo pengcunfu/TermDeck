@@ -11,6 +11,8 @@ const CLAUDE_EXE = /^claude(\.exe|\.cmd|\.bat)?$/i
 
 const EXPLICIT_SESSION_ARGS = /(?:^|\s)(?:--resume|-r|--continue|-c|--session-id)(?:\s|=|$)/
 
+const EXPLICIT_SETTINGS_ARG = /(?:^|\s)--settings(?:\s|=|$)/
+
 /** 启动命令的第一个 token 是否是 claude（兼容完整路径与 .cmd/.exe）。 */
 export function isClaudeCommand(command: string | undefined): boolean {
   if (!command) return false
@@ -38,25 +40,32 @@ export function newClaudeSessionId(): string {
 }
 
 /**
- * 把 `claude` 启动命令改写成带会话参数的版本：
+ * 把 `claude` 启动命令改写成带会话参数与 TermDeck hooks 配置的版本：
  * - 已有 sessionId：`claude --resume <id>`
  * - 从旧会话恢复且无 id：`claude --continue`（接该目录最近一次会话）
  * - 新终端：生成 id 并 `claude --session-id <id>`
- * 非 Claude 命令或已显式带会话参数时返回 null，保持原命令。
+ * - 同时追加 `--settings "<hooks settings>"`，让 Claude Code 通过 hooks 上报运行状态
+ * 非 Claude 命令返回 null；已显式带会话参数时只补 hooks 配置，不改写会话参数。
  */
 export function prepareClaudeCommand(
   command: string,
   sessionId: string | undefined,
   restored: boolean,
+  hooksSettingsPath?: string,
 ): PreparedClaudeCommand | null {
-  if (!isClaudeCommand(command) || hasExplicitSessionArgs(command)) return null
+  if (!isClaudeCommand(command)) return null
   const base = command.trimEnd()
+  const hooksArg =
+    hooksSettingsPath && !EXPLICIT_SETTINGS_ARG.test(base) ? ` --settings "${hooksSettingsPath}"` : ''
+  if (hasExplicitSessionArgs(base)) {
+    return hooksArg ? { command: `${base}${hooksArg}`, mode: 'continue' } : null
+  }
   if (sessionId) {
-    return { command: `${base} --resume ${sessionId}`, sessionId, mode: 'resume' }
+    return { command: `${base} --resume ${sessionId}${hooksArg}`, sessionId, mode: 'resume' }
   }
   if (restored) {
-    return { command: `${base} --continue`, mode: 'continue' }
+    return { command: `${base} --continue${hooksArg}`, mode: 'continue' }
   }
   const id = newClaudeSessionId()
-  return { command: `${base} --session-id ${id}`, sessionId: id, mode: 'new' }
+  return { command: `${base} --session-id ${id}${hooksArg}`, sessionId: id, mode: 'new' }
 }

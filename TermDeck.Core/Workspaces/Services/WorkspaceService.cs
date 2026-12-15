@@ -120,6 +120,7 @@ public sealed class WorkspaceService
             if (!string.IsNullOrWhiteSpace(updated.Name))
                 item.Name = updated.Name.Trim();
             item.Color = string.IsNullOrWhiteSpace(updated.Color) ? item.Color : updated.Color;
+            item.Icon = string.IsNullOrWhiteSpace(updated.Icon) ? null : TruncateIcon(updated.Icon);
             item.ShellId = string.IsNullOrWhiteSpace(updated.ShellId) ? null : updated.ShellId;
             item.StartupCommand = string.IsNullOrWhiteSpace(updated.StartupCommand) ? null : updated.StartupCommand!.Trim();
             SaveLocked();
@@ -190,12 +191,20 @@ public sealed class WorkspaceService
         }
     }
 
+    /// <summary>图标允许是单个 emoji 或短文本（含 ZWJ 组合序列），限制长度避免脏数据。</summary>
+    private static string TruncateIcon(string icon)
+    {
+        string trimmed = icon.Trim();
+        return trimmed.Length <= 32 ? trimmed : trimmed[..32];
+    }
+
     private static Workspace Clone(Workspace w) => new()
     {
         Id = w.Id,
         Name = w.Name,
         Path = w.Path,
         Color = w.Color,
+        Icon = w.Icon,
         ShellId = w.ShellId,
         StartupCommand = w.StartupCommand,
         Order = w.Order,

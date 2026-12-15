@@ -36,6 +36,7 @@ internal sealed class WebShellBridge : IDisposable
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly int _uiThreadId;
     private readonly SynchronizationContext? _uiContext;
+    private readonly ClaudeEventWatcher _claudeEvents;
     private bool _disposed;
     private bool _folderPickerOpen;
 
@@ -49,6 +50,8 @@ internal sealed class WebShellBridge : IDisposable
         CoreServices.Terminals.DataReceived += OnTerminalData;
         CoreServices.Terminals.SessionExited += OnTerminalExited;
         CoreServices.Watchers.Changed += OnFilesChanged;
+        _claudeEvents = new ClaudeEventWatcher();
+        _claudeEvents.StatusChanged += OnClaudeStatus;
         foreach (Workspace workspace in CoreServices.Workspaces.List())
             CoreServices.Watchers.Watch(workspace.Id, workspace.Path);
     }
@@ -103,6 +106,18 @@ internal sealed class WebShellBridge : IDisposable
     private void OnTerminalExited(string sessionId, int exitCode)
     {
         PostEvent("terminal.exit", new { sessionId, exitCode });
+    }
+
+    private void OnClaudeStatus(ClaudeStatusEvent status)
+    {
+        PostEvent("claude.status", new
+        {
+            sessionId = status.SessionId,
+            state = status.State,
+            message = status.Message,
+            notificationType = status.NotificationType,
+            timestamp = status.Timestamp,
+        });
     }
 
     private void OnFilesChanged(FileWatcherService.ChangeEvent change)
@@ -200,6 +215,7 @@ internal sealed class WebShellBridge : IDisposable
                     version = typeof(WebShellBridge).Assembly.GetName().Version?.ToString(3) ?? "0.1.0",
                     dataDir = AppPaths.UserDataDirectory,
                     shells = ShellCatalog.GetShells(),
+                    claudeHooksSettings = ClaudeHookSetup.SettingsPath,
                 };
                 if (method == "app.ready")
                     _ready.TrySetResult(true);
@@ -225,6 +241,15 @@ internal sealed class WebShellBridge : IDisposable
             {
                 string edge = GetString(parameters, "edge") ?? "";
                 _ = _window.Dispatcher.BeginInvoke(new Action(() => _window.BeginWindowResize(edge)));
+                return new { ok = true };
+            }
+
+            case "window.notify":
+            {
+                string kind = GetString(parameters, "kind") ?? "done";
+                string title = GetString(parameters, "title") ?? "";
+                string body = GetString(parameters, "body") ?? "";
+                _window.NotifyWindow(kind, title, body);
                 return new { ok = true };
             }
 
@@ -275,6 +300,8 @@ internal sealed class WebShellBridge : IDisposable
                     workspace.Name = GetString(parameters, "name") ?? workspace.Name;
                 if (Has(parameters, "color"))
                     workspace.Color = GetString(parameters, "color");
+                if (Has(parameters, "icon"))
+                    workspace.Icon = GetString(parameters, "icon");
                 if (Has(parameters, "shellId"))
                     workspace.ShellId = GetString(parameters, "shellId");
                 if (Has(parameters, "startupCommand"))
@@ -691,5 +718,7 @@ internal sealed class WebShellBridge : IDisposable
         CoreServices.Terminals.DataReceived -= OnTerminalData;
         CoreServices.Terminals.SessionExited -= OnTerminalExited;
         CoreServices.Watchers.Changed -= OnFilesChanged;
+        _claudeEvents.StatusChanged -= OnClaudeStatus;
+        _claudeEvents.Dispose();
     }
 }

@@ -57,6 +57,7 @@ async function activateWorkspace(id: string) {
   }
   const g = git.ensure(id)
   void git.refresh(id, g.status != null)
+  terminals.acknowledgeVisible(id)
 }
 
 async function addWorkspace() {
@@ -127,6 +128,10 @@ function onGlobalKeyDown(event: KeyboardEvent) {
 let saveWatcherReady = false
 let disposeWindowResize: (() => void) | null = null
 
+function onWindowFocus() {
+  if (workspaces.activeId) terminals.acknowledgeVisible(workspaces.activeId)
+}
+
 onMounted(async () => {
   terminals.bindEvents()
   files.bindEvents()
@@ -134,6 +139,7 @@ onMounted(async () => {
   rpc.on('window.stateChanged', ({ maximized }) => {
     app.maximized = maximized
   })
+  window.addEventListener('focus', onWindowFocus)
   window.addEventListener('keydown', onGlobalKeyDown, true)
   layout.applyTheme(layout.theme)
   applyMonacoTheme(layout.theme)
@@ -191,6 +197,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeyDown, true)
+  window.removeEventListener('focus', onWindowFocus)
   disposeWindowResize?.()
   disposeWindowResize = null
   if (saveWatcherReady) void saveSessionNow()

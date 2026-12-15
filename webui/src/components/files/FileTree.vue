@@ -6,11 +6,14 @@ import type { FileEntry } from '@/bridge/contracts'
 import { useFilesStore } from '@/stores/files'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import { dirname } from '@/utils/format'
+import { resolveFileIcon, type FileIcon } from '@/utils/fileIcons'
+import { useLayoutStore } from '@/stores/layout'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 
 const props = defineProps<{ workspaceId: string }>()
 const files = useFilesStore()
 const workspaces = useWorkspacesStore()
+const layout = useLayoutStore()
 
 interface Listing {
   entries: FileEntry[]
@@ -386,81 +389,10 @@ function onDragEnd() {
   draggingPath.value = ''
 }
 
-// ---------------- 文件图标 ----------------
+// ---------------- 文件图标（VS Code Seti 图标主题） ----------------
 
-function badgeText(entry: FileEntry): string {
-  const ext = (entry.ext || '').replace('.', '').toLowerCase()
-  switch (ext) {
-    case 'ts':
-    case 'mts':
-    case 'cts':
-    case 'tsx':
-      return 'TS'
-    case 'js':
-    case 'mjs':
-    case 'cjs':
-    case 'jsx':
-      return 'JS'
-    case 'vue':
-      return 'V'
-    case 'json':
-      return '{}'
-    case 'md':
-    case 'markdown':
-      return 'M'
-    case 'cs':
-      return 'C#'
-    case 'py':
-      return 'PY'
-    case 'css':
-    case 'scss':
-    case 'less':
-      return '#'
-    case 'html':
-    case 'htm':
-      return '<>'
-    case 'go':
-      return 'GO'
-    case 'rs':
-      return 'RS'
-    case 'ps1':
-      return 'PS'
-    case 'sh':
-    case 'bash':
-      return '$'
-    case 'yml':
-    case 'yaml':
-      return 'Y'
-    case 'xml':
-    case 'xaml':
-      return 'X'
-    case 'png':
-    case 'jpg':
-    case 'jpeg':
-    case 'gif':
-    case 'webp':
-    case 'svg':
-    case 'ico':
-    case 'bmp':
-      return 'IMG'
-    case 'pdf':
-      return 'PDF'
-    default:
-      return '·'
-  }
-}
-
-function badgeClass(entry: FileEntry): string {
-  const ext = (entry.ext || '').replace('.', '').toLowerCase()
-  if (['ts', 'mts', 'cts', 'tsx'].includes(ext)) return 'b-blue'
-  if (['js', 'mjs', 'cjs', 'jsx', 'json'].includes(ext)) return 'b-yellow'
-  if (['vue', 'html', 'htm'].includes(ext)) return 'b-green'
-  if (['md', 'markdown'].includes(ext)) return 'b-cyan'
-  if (['cs', 'py', 'go', 'rs', 'java', 'php'].includes(ext)) return 'b-purple'
-  if (['css', 'scss', 'less'].includes(ext)) return 'b-pink'
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp'].includes(ext)) return 'b-green'
-  if (ext === 'pdf') return 'b-red'
-  return 'b-gray'
+function fileIcon(entry: FileEntry): FileIcon {
+  return resolveFileIcon(entry.name, layout.theme === 'light')
 }
 
 onMounted(() => {
@@ -516,7 +448,7 @@ onBeforeUnmount(() => {
             <path d="M1.5 4c0-.6.4-1 1-1h2.7l1.1 1.3h5.2c.6 0 1 .4 1 1v5c0 .6-.4 1-1 1H2.5c-.6 0-1-.4-1-1V4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
           </svg>
         </span>
-        <span v-else class="file-badge" :class="badgeClass(row.entry)">{{ badgeText(row.entry) }}</span>
+        <span v-else class="file-icon" :style="{ color: fileIcon(row.entry).color }">{{ fileIcon(row.entry).char }}</span>
         <span class="row-name ellipsis">{{ row.entry.name }}</span>
       </div>
     </div>
@@ -601,42 +533,20 @@ onBeforeUnmount(() => {
 .folder-icon.open {
   color: var(--icon-folder-open);
 }
-.file-badge {
+.file-icon {
   width: 16px;
-  height: 14px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 7.5px;
-  font-weight: 700;
-  font-family: var(--font-mono);
-  border-radius: 2px;
-  flex-shrink: 0;
+  font-family: 'Seti';
+  font-size: 16px;
+  font-weight: normal;
+  font-style: normal;
   line-height: 1;
-}
-.b-blue {
-  color: var(--icon-blue);
-}
-.b-yellow {
-  color: var(--icon-yellow);
-}
-.b-green {
-  color: var(--icon-green);
-}
-.b-cyan {
-  color: var(--icon-cyan);
-}
-.b-purple {
-  color: var(--icon-purple);
-}
-.b-pink {
-  color: var(--icon-pink);
-}
-.b-red {
-  color: var(--icon-red);
-}
-.b-gray {
-  color: var(--icon-gray);
+  flex-shrink: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 .row-name {
   min-width: 0;

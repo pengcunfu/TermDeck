@@ -178,6 +178,8 @@ internal sealed class ConPtySession : IDisposable
                 ["TERM"] = "xterm-256color",
                 ["COLORTERM"] = "truecolor",
                 ["TERMDECK"] = "1",
+                // 供 Claude Code hooks 把状态事件写回对应终端会话
+                [ClaudeHookSetup.SessionIdEnv] = sessionId,
             };
             if (shell.UnixLike)
                 overrides["CHERE_INVOKING"] = "1";

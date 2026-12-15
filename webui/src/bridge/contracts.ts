@@ -12,6 +12,7 @@ export interface Workspace {
   name: string
   path: string
   color?: string
+  icon?: string
   shellId?: string
   startupCommand?: string
   order: number
@@ -135,6 +136,8 @@ export interface AppInfo {
   version: string
   dataDir: string
   shells: ShellInfo[]
+  /** TermDeck 生成的 Claude Code hooks 配置路径，启动 claude 时通过 --settings 注入。 */
+  claudeHooksSettings?: string
 }
 
 export interface Api {
@@ -145,6 +148,10 @@ export interface Api {
   'window.close': { params?: undefined; result: { ok: boolean } }
   'window.drag': { params?: undefined; result: { ok: boolean } }
   'window.resize': { params: { edge: 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se' }; result: { ok: boolean } }
+  'window.notify': {
+    params: { kind: 'attention' | 'done'; title: string; body?: string }
+    result: { ok: boolean }
+  }
   'system.openExternal': { params: { target: string }; result: { ok: boolean } }
   'system.clipboardHasImage': { params?: undefined; result: { hasImage: boolean } }
 
@@ -152,7 +159,7 @@ export interface Api {
   'workspace.pickFolder': { params?: undefined; result: { path?: string } }
   'workspace.add': { params: { path: string; name?: string }; result: Workspace }
   'workspace.update': {
-    params: { id: string; name?: string; color?: string; shellId?: string; startupCommand?: string }
+    params: { id: string; name?: string; color?: string; icon?: string; shellId?: string; startupCommand?: string }
     result: Workspace
   }
   'workspace.remove': { params: { id: string }; result: { ok: boolean } }
@@ -247,6 +254,13 @@ export type Result<M extends Method> = Api[M]['result']
 export interface EventMap {
   'terminal.data': { sessionId: string; data: string }
   'terminal.exit': { sessionId: string; exitCode: number }
+  'claude.status': {
+    sessionId: string
+    state: 'running' | 'attention' | 'done' | 'clear'
+    message?: string
+    notificationType?: string
+    timestamp?: number
+  }
   'files.changed': { workspaceId: string; dirs: string[]; full: boolean; git: boolean }
   'window.stateChanged': { state: string; maximized: boolean }
 }

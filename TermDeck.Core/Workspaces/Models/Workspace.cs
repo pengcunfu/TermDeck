@@ -7,6 +7,7 @@ public sealed class Workspace
     public string Name { get; set; } = "";
     public string Path { get; set; } = "";
     public string? Color { get; set; }
+    public string? Icon { get; set; }
     public string? ShellId { get; set; }
     public string? StartupCommand { get; set; }
     public int Order { get; set; }

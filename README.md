@@ -10,6 +10,7 @@ Windows 上的多终端 / 多工作空间管理工具：把多个项目的 ConPT
 - **真实终端**：Windows ConPTY 驱动，支持 PowerShell 7 / Windows PowerShell / cmd / Git Bash，多标签、左右/上下分屏、拖拽调整比例
 - **一键 Claude**：工具栏「Claude」按钮直接在工作空间根目录拉起 `claude`；每个工作空间可配置默认 shell 与启动命令
 - **Claude 会话续接**：每个 Claude 终端固定 session id（`--session-id`），应用重启 / 异常退出后自动用 `--resume <id>` 接回原会话；旧会话无 id 时退化为 `--continue`
+- **Claude 状态提醒**：由 TermDeck 启动的 Claude 终端（「Claude」按钮或启动命令 `claude`）通过 hooks 上报状态，窗格、标签与工作空间栏实时显示「运行中 / 需要确认 / 已完成」；窗口不在前台或终端不可见时，还会闪烁任务栏、播放提示音并弹出通知
 - **不丢会话**：切换工作空间 / 标签时终端进程与输出保持运行；关闭终端或退出应用时整棵进程树可靠回收（Job Object）
 - **会话恢复**：重启应用后自动恢复上次的工作空间、终端标签、分屏布局与打开的文件
 
@@ -41,7 +42,7 @@ VS Code 风格：深色（Dark+）与浅色（Light+）两套主题，标题栏�
 | `Ctrl+B` | 折叠/展开侧栏 |
 | `Ctrl+Shift+G` | 打开 Git 面板 |
 | `Ctrl+S` | 保存当前文件 |
-| `Ctrl+Shift+C` / `Ctrl+Shift+V` | 终端复制 / 粘贴 |
+| `Ctrl+Shift+C` / `Ctrl+V`（或 `Ctrl+Shift+V`） | 终端复制 / 粘贴（Claude Code 中可粘贴剪贴板图片） |
 
 ## 系统要求
 
