@@ -1,6 +1,7 @@
 using System.Text;
 using TermDeck.Core.Files.Models;
 using TermDeck.Core.Files.Services;
+using TermDeck.Core.Workspaces.Models;
 using TermDeck.Core.Workspaces.Services;
 
 namespace TermDeck.Tests;
@@ -249,5 +250,56 @@ public class WorkspaceServiceTests
         using var tmp = new TempDir();
         var service = new WorkspaceService(Path.Combine(tmp.Path, "w.json"));
         Assert.Throws<InvalidOperationException>(() => service.Add(Path.Combine(tmp.Path, "nope")));
+    }
+
+    [Fact]
+    public void ImportIcon_CopiesSupportedImageAndCleansUp()
+    {
+        using var tmp = new TempDir();
+        string store = Path.Combine(tmp.Path, "workspaces.json");
+        string project = Path.Combine(tmp.Path, "project-icon");
+        Directory.CreateDirectory(project);
+        string png = Path.Combine(tmp.Path, "logo.png");
+        File.WriteAllBytes(png, [0x89, 0x50, 0x4E, 0x47]);
+
+        var service = new WorkspaceService(store);
+        var ws = service.Add(project);
+
+        string icon = service.ImportIcon(png);
+        Assert.StartsWith("img:", icon);
+        string iconFile = Path.Combine(tmp.Path, "icons", icon["img:".Length..]);
+        Assert.True(File.Exists(iconFile));
+
+        ws.Icon = icon;
+        service.Update(ws);
+        Assert.Equal(icon, Assert.Single(new WorkspaceService(store).List()).Icon);
+
+        // 换成 emoji 时删除旧图片文件
+        ws.Icon = "🚀";
+        service.Update(ws);
+        Assert.False(File.Exists(iconFile));
+
+        // 移除工作空间时删除其图片图标
+        string icon2 = service.ImportIcon(png);
+        string iconFile2 = Path.Combine(tmp.Path, "icons", icon2["img:".Length..]);
+        ws.Icon = icon2;
+        service.Update(ws);
+        service.Remove(ws.Id);
+        Assert.False(File.Exists(iconFile2));
+
+        string bad = Path.Combine(tmp.Path, "logo.txt");
+        File.WriteAllText(bad, "not an image");
+        Assert.Throws<InvalidOperationException>(() => service.ImportIcon(bad));
+        Assert.Throws<InvalidOperationException>(() => service.ImportIcon(Path.Combine(tmp.Path, "missing.png")));
+    }
+
+    [Fact]
+    public void Icon_NormalizeRejectsTraversal()
+    {
+        Assert.Null(WorkspaceIcon.Normalize("img:../evil.png"));
+        Assert.Null(WorkspaceIcon.Normalize("img:..\\evil.png"));
+        Assert.Null(WorkspaceIcon.Normalize("img:evil.exe"));
+        Assert.Equal("img:abc.svg", WorkspaceIcon.Normalize("img:abc.svg"));
+        Assert.Equal("🚀", WorkspaceIcon.Normalize(" 🚀 "));
     }
 }

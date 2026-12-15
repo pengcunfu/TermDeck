@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { rpc } from '@/bridge/rpc'
+import { formatRelativeTime } from '@/utils/format'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import { useTerminalsStore } from '@/stores/terminals'
 import { useFilesStore } from '@/stores/files'
@@ -46,6 +48,9 @@ const iconEditor = reactive({
   icon: '',
   color: '#4c8dff',
   saving: false,
+  picking: false,
+  /** 本次对话框内新导入、尚未保存的图片图标引用，取消或替换时需清理。 */
+  pendingImage: '',
 })
 const drag = reactive({
   id: '',
@@ -53,6 +58,24 @@ const drag = reactive({
   pos: '' as '' | 'before' | 'after' | 'end',
 })
 let suppressClick = false
+
+const HOVER_DELAY = 220
+const hover = reactive({
+  visible: false,
+  workspaceId: '',
+  x: 0,
+  y: 0,
+})
+const hoverCardRef = ref<HTMLElement | null>(null)
+let hoverTimer: number | null = null
+
+const hoverWs = computed(() => workspaces.workspaces.find((w) => w.id === hover.workspaceId))
+const hoverGitState = computed(() => git.byWorkspace[hover.workspaceId])
+const hoverGit = computed(() => hoverGitState.value?.status ?? null)
+const hoverTerminalTabs = computed(() => terminals.byWorkspace[hover.workspaceId]?.tabs.length ?? 0)
+const hoverClaudeState = computed(() =>
+  hoverWs.value ? terminals.workspaceClaudeState(hoverWs.value.id) : undefined,
+)
 
 const iconPresets = [
   '🚀', '💻', '🧩', '📦', '🛠️', '🎨', '📝', '📚',
@@ -65,6 +88,18 @@ const colorPresets = [
   '#f778ba', '#39c5cf', '#f85149', '#e3853a',
 ]
 
+const IMAGE_ICON_PREFIX = 'img:'
+
+function isImageIcon(icon?: string): boolean {
+  return !!icon && icon.startsWith(IMAGE_ICON_PREFIX) && icon.length > IMAGE_ICON_PREFIX.length
+}
+
+function iconImageUrl(icon?: string): string {
+  if (!isImageIcon(icon)) return ''
+  const name = icon!.slice(IMAGE_ICON_PREFIX.length)
+  return `https://files.local/icon?name=${encodeURIComponent(name)}`
+}
+
 function initial(name: string): string {
   return (name || '?').trim().slice(0, 1).toUpperCase()
 }
@@ -72,6 +107,7 @@ function initial(name: string): string {
 function normalizeIcon(raw: string): string {
   const trimmed = (raw || '').trim()
   if (!trimmed) return ''
+  if (isImageIcon(trimmed)) return trimmed
   try {
     const Segmenter = (Intl as unknown as {
       Segmenter?: new (locale: string, options: { granularity: 'grapheme' }) => {
@@ -86,6 +122,95 @@ function normalizeIcon(raw: string): string {
     // 退化为按码点截断
   }
   return Array.from(trimmed).slice(0, 4).join('')
+}
+
+const customIconText = computed({
+  get: () => (isImageIcon(iconEditor.icon) ? '' : iconEditor.icon),
+  set: (value: string) => {
+    iconEditor.icon = value
+  },
+})
+
+function clearHoverTimer() {
+  if (hoverTimer !== null) {
+    window.clearTimeout(hoverTimer)
+    hoverTimer = null
+  }
+}
+
+function hideHover() {
+  clearHoverTimer()
+  hover.visible = false
+}
+
+function ensureGitInfo(wsId: string) {
+  const state = git.byWorkspace[wsId]
+  if (!state || (!state.status && !state.loading)) {
+    void git.refresh(wsId)
+  }
+}
+
+function onItemMouseEnter(event: MouseEvent, ws: Workspace) {
+  if (drag.id) return
+  const el = event.currentTarget as HTMLElement
+  clearHoverTimer()
+  hoverTimer = window.setTimeout(() => {
+    hoverTimer = null
+    showHover(el, ws)
+  }, HOVER_DELAY)
+}
+
+async function showHover(el: HTMLElement, ws: Workspace) {
+  if (drag.id) return
+  const rect = el.getBoundingClientRect()
+  const anchorTop = rect.top
+  hover.workspaceId = ws.id
+  hover.x = rect.right + 10
+  hover.y = anchorTop
+  hover.visible = true
+  ensureGitInfo(ws.id)
+  await nextTick()
+  const height = hoverCardRef.value?.offsetHeight ?? 0
+  const maxTop = Math.max(8, window.innerHeight - height - 8)
+  hover.y = Math.max(8, Math.min(anchorTop, maxTop))
+}
+
+function onItemMouseLeave() {
+  clearHoverTimer()
+  hover.visible = false
+}
+
+function gitHoverSummary(): { text: string; tone: 'normal' | 'dirty' | 'muted' } {
+  const status = hoverGit.value
+  if (!status) {
+    return hoverGitState.value?.loading
+      ? { text: '正在读取…', tone: 'muted' }
+      : { text: '非 Git 仓库', tone: 'muted' }
+  }
+  if (!status.isRepo) return { text: '非 Git 仓库', tone: 'muted' }
+  if (status.error) return { text: status.error, tone: 'muted' }
+  const branch = status.detached
+    ? status.oid
+      ? `游离 HEAD ${status.oid.slice(0, 7)}`
+      : '游离 HEAD'
+    : status.branch || (status.hasHead ? '未知分支' : '尚无提交')
+  return { text: branch, tone: 'normal' }
+}
+
+function gitHoverChanges(): string {
+  const status = hoverGit.value
+  if (!status?.isRepo) return ''
+  const count = status.files.length
+  return count > 0 ? `${count} 个变更` : '工作区干净'
+}
+
+function gitHoverSync(): string {
+  const status = hoverGit.value
+  if (!status?.isRepo) return ''
+  const parts: string[] = []
+  if (status.ahead > 0) parts.push(`领先 ${status.ahead}`)
+  if (status.behind > 0) parts.push(`落后 ${status.behind}`)
+  return parts.join(' · ')
 }
 
 function claudeLabel(wsId: string): string {
@@ -104,14 +229,13 @@ function claudeLabel(wsId: string): string {
 function wsTitle(ws: Workspace): string {
   const status = claudeLabel(ws.id)
   return `${ws.name}\n${ws.path}${status ? `\n${status}` : ''}`
-}
-
-function onDragStart(event: DragEvent, ws: Workspace) {
+}function onDragStart(event: DragEvent, ws: Workspace) {
   drag.id = ws.id
   drag.targetId = ''
   drag.pos = ''
   suppressClick = true
   closeMenu()
+  hideHover()
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     // WebView2 必须写入数据才会开始拖拽
@@ -203,6 +327,7 @@ async function addWorkspace() {
 }
 
 function openMenu(event: MouseEvent, ws: Workspace) {
+  hideHover()
   menu.visible = true
   menu.x = event.clientX
   menu.y = event.clientY
@@ -220,7 +345,34 @@ function openIconEditor() {
   iconEditor.workspaceId = ws.id
   iconEditor.icon = ws.icon || ''
   iconEditor.color = ws.color || '#4c8dff'
+  iconEditor.pendingImage = ''
   iconEditor.visible = true
+}
+
+async function discardPendingImage() {
+  const pending = iconEditor.pendingImage
+  iconEditor.pendingImage = ''
+  if (!pending) return
+  const ws = workspaces.workspaces.find((w) => w.id === iconEditor.workspaceId)
+  if (pending === (ws?.icon || '')) return
+  await rpc.invoke('workspace.discardIcon', { icon: pending }).catch(() => {})
+}
+
+async function pickIconImage() {
+  if (iconEditor.picking) return
+  iconEditor.picking = true
+  try {
+    // 原生文件对话框是阻塞交互，用户可能停留任意长时间，不能走默认 RPC 超时
+    const res = await rpc.invoke('workspace.pickIcon', undefined, { timeoutMs: 0 })
+    if (!res.icon) return
+    await discardPendingImage()
+    iconEditor.pendingImage = res.icon
+    iconEditor.icon = res.icon
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    iconEditor.picking = false
+  }
 }
 
 async function saveIcon() {
@@ -237,12 +389,23 @@ async function saveIcon() {
   iconEditor.saving = true
   try {
     await workspaces.update(ws.id, { icon, color: iconEditor.color })
+    if (iconEditor.pendingImage && iconEditor.pendingImage !== icon) {
+      const pending = iconEditor.pendingImage
+      iconEditor.pendingImage = ''
+      await rpc.invoke('workspace.discardIcon', { icon: pending }).catch(() => {})
+    } else {
+      iconEditor.pendingImage = ''
+    }
     iconEditor.visible = false
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
   } finally {
     iconEditor.saving = false
   }
+}
+
+function onIconEditorClose() {
+  void discardPendingImage()
 }
 
 async function startRename() {
@@ -295,6 +458,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('mousedown', closeMenu)
+  clearHoverTimer()
   listResizeObserver?.disconnect()
   listResizeObserver = null
 })
@@ -322,18 +486,34 @@ onBeforeUnmount(() => {
             ((drag.targetId === ws.id && drag.pos === 'after') ||
               (!drag.targetId && drag.pos === 'end' && index === workspaces.workspaces.length - 1)),
         }"
-        :title="wsTitle(ws)"
+        :aria-label="wsTitle(ws)"
         draggable="true"
         @click="onItemClick(ws.id)"
         @contextmenu.prevent="openMenu($event, ws)"
+        @mouseenter="onItemMouseEnter($event, ws)"
+        @mouseleave="onItemMouseLeave"
         @dragstart="onDragStart($event, ws)"
         @dragover.stop="onDragOver($event, ws)"
         @drop.prevent.stop="onDrop"
         @dragend="onDragEnd"
       >
-        <span class="avatar" :class="{ emoji: !!ws.icon }" :style="{ background: ws.color || '#4c8dff' }">{{
-          ws.icon || initial(ws.name)
-        }}</span>
+        <span
+          class="avatar"
+          :class="{
+            emoji: !isImageIcon(ws.icon) && !!ws.icon,
+            image: isImageIcon(ws.icon),
+          }"
+          :style="{ background: ws.color || '#4c8dff' }"
+        >
+          <img
+            v-if="isImageIcon(ws.icon)"
+            class="avatar-img"
+            :src="iconImageUrl(ws.icon)"
+            alt=""
+            draggable="false"
+          />
+          <template v-else>{{ ws.icon || initial(ws.name) }}</template>
+        </span>
         <span
           v-if="terminals.workspaceClaudeState(ws.id)"
           class="ws-claude-badge"
@@ -362,18 +542,29 @@ onBeforeUnmount(() => {
       width="400px"
       append-to-body
       :close-on-click-modal="true"
+      @close="onIconEditorClose"
     >
       <div class="icon-editor">
         <div class="icon-preview-row">
           <span
             class="avatar preview"
-            :class="{ emoji: !!normalizeIcon(iconEditor.icon) }"
+            :class="{
+              emoji: !isImageIcon(iconEditor.icon) && !!normalizeIcon(iconEditor.icon),
+              image: isImageIcon(iconEditor.icon),
+            }"
             :style="{ background: iconEditor.color || '#4c8dff' }"
-            >{{
+          >
+            <img
+              v-if="isImageIcon(iconEditor.icon)"
+              class="avatar-img"
+              :src="iconImageUrl(iconEditor.icon)"
+              alt=""
+            />
+            <template v-else>{{
               normalizeIcon(iconEditor.icon) ||
               initial(workspaces.workspaces.find((w) => w.id === iconEditor.workspaceId)?.name || '?')
-            }}</span
-          >
+            }}</template>
+          </span>
           <div class="icon-preview-info">
             <div class="icon-preview-name">
               {{ workspaces.workspaces.find((w) => w.id === iconEditor.workspaceId)?.name || '' }}
@@ -397,7 +588,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="icon-custom-row">
           <input
-            v-model="iconEditor.icon"
+            v-model="customIconText"
             class="icon-input"
             type="text"
             maxlength="16"
@@ -405,6 +596,18 @@ onBeforeUnmount(() => {
             @keyup.enter="saveIcon"
           />
           <button type="button" class="ghost-btn" @click="iconEditor.icon = ''">使用首字母</button>
+        </div>
+        <div class="icon-image-row">
+          <button type="button" class="ghost-btn" :disabled="iconEditor.picking" @click="pickIconImage">
+            {{ iconEditor.picking ? '选择中…' : '选择图片…' }}
+          </button>
+          <span class="icon-image-hint">
+            {{
+              isImageIcon(iconEditor.icon)
+                ? '已选择图片'
+                : '支持 png、jpg、ico、svg 图片'
+            }}
+          </span>
         </div>
 
         <div class="editor-label">背景颜色</div>
@@ -432,6 +635,80 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </el-dialog>
+
+    <transition name="ws-hover">
+      <div
+        v-if="hover.visible && hoverWs"
+        ref="hoverCardRef"
+        class="ws-hover-card"
+        :style="{ left: hover.x + 'px', top: hover.y + 'px' }"
+      >
+        <div class="ws-hover-head">
+          <span
+            class="avatar ws-hover-avatar"
+            :class="{
+              emoji: !isImageIcon(hoverWs.icon) && !!hoverWs.icon,
+              image: isImageIcon(hoverWs.icon),
+            }"
+            :style="{ background: hoverWs.color || '#4c8dff' }"
+          >
+            <img
+              v-if="isImageIcon(hoverWs.icon)"
+              class="avatar-img"
+              :src="iconImageUrl(hoverWs.icon)"
+              alt=""
+            />
+            <template v-else>{{ hoverWs.icon || initial(hoverWs.name) }}</template>
+          </span>
+          <div class="ws-hover-heading">
+            <div class="ws-hover-name">
+              <span class="ellipsis">{{ hoverWs.name }}</span>
+              <span v-if="hoverWs.id === workspaces.activeId" class="ws-hover-active-tag">当前</span>
+            </div>
+            <div class="ws-hover-path">{{ hoverWs.path }}</div>
+          </div>
+        </div>
+
+        <div class="ws-hover-divider" />
+
+        <div class="ws-hover-rows">
+          <div class="ws-hover-row">
+            <span class="ws-hover-key">Git</span>
+            <span class="ws-hover-val ws-hover-git">
+              <span class="ws-hover-branch" :class="{ muted: gitHoverSummary().tone === 'muted' }">
+                {{ gitHoverSummary().text }}
+              </span>
+              <span v-if="gitHoverChanges()" class="ws-hover-dot">·</span>
+              <span
+                v-if="gitHoverChanges()"
+                class="ws-hover-changes"
+                :class="{ dirty: (hoverGit?.files.length ?? 0) > 0 }"
+              >
+                {{ gitHoverChanges() }}
+              </span>
+              <span v-if="gitHoverSync()" class="ws-hover-sync">{{ gitHoverSync() }}</span>
+            </span>
+          </div>
+          <div v-if="hoverClaudeState" class="ws-hover-row">
+            <span class="ws-hover-key">Claude</span>
+            <span class="ws-hover-val">
+              <span class="ws-hover-state-dot" :class="hoverClaudeState" />
+              {{ claudeLabel(hoverWs.id) }}
+            </span>
+          </div>
+          <div class="ws-hover-row">
+            <span class="ws-hover-key">终端</span>
+            <span class="ws-hover-val">
+              {{ hoverTerminalTabs > 0 ? `${hoverTerminalTabs} 个标签` : '未打开终端' }}
+            </span>
+          </div>
+          <div v-if="hoverWs.lastOpenedAt" class="ws-hover-row">
+            <span class="ws-hover-key">打开</span>
+            <span class="ws-hover-val">{{ formatRelativeTime(hoverWs.lastOpenedAt) }}</span>
+          </div>
+        </div>
+      </div>
+    </transition>
   </aside>
 </template>
 
@@ -471,9 +748,20 @@ onBeforeUnmount(() => {
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+  transition: background-color 0.14s ease;
 }
 .ws-item:hover {
   background: rgba(128, 128, 128, 0.2);
+}
+.ws-item:hover .avatar {
+  opacity: 1;
+  transform: scale(1.06);
+}
+.ws-item:not(.active):hover .avatar {
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+.ws-item:active .avatar {
+  transform: scale(0.98);
 }
 .ws-item.dragging {
   opacity: 0.35;
@@ -507,12 +795,27 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   opacity: 0.85;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
 .avatar.emoji {
   font-weight: 400;
   font-size: 17px;
   line-height: 1;
   font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+}
+.avatar.image {
+  padding: 2px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  display: block;
+  pointer-events: none;
+  user-select: none;
 }
 .ws-item.active .avatar {
   opacity: 1;
@@ -630,6 +933,9 @@ onBeforeUnmount(() => {
 .avatar.preview.emoji {
   font-size: 22px;
 }
+.avatar.preview.image {
+  padding: 3px;
+}
 .icon-preview-info {
   min-width: 0;
 }
@@ -710,6 +1016,23 @@ onBeforeUnmount(() => {
 .ghost-btn:hover {
   background: var(--bg-hover);
 }
+.ghost-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.icon-image-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.icon-image-hint {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .color-row {
   display: flex;
   align-items: center;
@@ -783,5 +1106,146 @@ onBeforeUnmount(() => {
 .dialog-btn:disabled {
   opacity: 0.6;
   cursor: default;
+}
+.ws-hover-card {
+  position: fixed;
+  z-index: 2600;
+  width: 280px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-panel-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px var(--shadow);
+  color: var(--text);
+  pointer-events: none;
+  user-select: none;
+}
+.ws-hover-enter-active,
+.ws-hover-leave-active {
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.ws-hover-enter-from,
+.ws-hover-leave-to {
+  opacity: 0;
+  transform: translateX(-4px);
+}
+.ws-hover-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.avatar.ws-hover-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  font-size: 15px;
+  opacity: 1;
+  flex-shrink: 0;
+}
+.avatar.ws-hover-avatar.emoji {
+  font-size: 20px;
+}
+.ws-hover-heading {
+  min-width: 0;
+  flex: 1;
+}
+.ws-hover-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+}
+.ws-hover-active-tag {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.ws-hover-path {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-dim);
+  word-break: break-all;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ws-hover-divider {
+  height: 1px;
+  margin: 9px 0 8px;
+  background: var(--border-subtle);
+}
+.ws-hover-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ws-hover-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.ws-hover-key {
+  width: 42px;
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+.ws-hover-val {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ws-hover-branch {
+  font-weight: 500;
+  word-break: break-all;
+}
+.ws-hover-branch.muted {
+  color: var(--text-dim);
+  font-weight: 400;
+}
+.ws-hover-dot {
+  color: var(--text-dim);
+}
+.ws-hover-changes {
+  color: var(--text-dim);
+}
+.ws-hover-changes.dirty {
+  color: var(--yellow);
+}
+.ws-hover-sync {
+  color: var(--icon-blue);
+}
+.ws-hover-state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-dim);
+}
+.ws-hover-state-dot.running {
+  background: var(--icon-blue);
+}
+.ws-hover-state-dot.attention {
+  background: var(--yellow);
+}
+.ws-hover-state-dot.done {
+  background: var(--green);
 }
 </style>

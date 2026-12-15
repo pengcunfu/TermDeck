@@ -200,7 +200,7 @@ public partial class WebShellWindow : Window
 
             ConfigureCore(core);
 
-            _resources = new WebResourceServer(environment, ResolveWorkspaceFile);
+            _resources = new WebResourceServer(environment, ResolveWorkspaceFile, ResolveIconFile);
             _resources.Attach(core);
 
             _bridge = new WebShellBridge(core, this);
@@ -238,6 +238,24 @@ public partial class WebShellWindow : Window
             if (workspace is null)
                 return null;
             return TermDeck.Core.Files.Services.WorkspaceFileService.ResolvePath(workspace.Path, relativePath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>files.local/icon 解析器：只允许访问应用图标目录内的合法图片文件名。</summary>
+    private string? ResolveIconFile(string name)
+    {
+        try
+        {
+            string? fileName = TermDeck.Core.Workspaces.Models.WorkspaceIcon.GetImageFileName(
+                TermDeck.Core.Workspaces.Models.WorkspaceIcon.ImagePrefix + name);
+            if (fileName is null)
+                return null;
+            string path = Path.Combine(TermDeck.Core.AppPaths.IconsDirectory, fileName);
+            return File.Exists(path) ? path : null;
         }
         catch
         {

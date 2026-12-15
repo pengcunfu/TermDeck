@@ -22,12 +22,15 @@ public sealed class WorkspaceService
     ];
 
     private readonly string _storePath;
+    private readonly string _iconDirectory;
     private readonly object _gate = new();
     private List<Workspace> _items = [];
 
     public WorkspaceService(string? storePath = null)
     {
         _storePath = storePath ?? AppPaths.WorkspacesFile;
+        string? dir = Path.GetDirectoryName(Path.GetFullPath(_storePath));
+        _iconDirectory = Path.Combine(string.IsNullOrEmpty(dir) ? "." : dir, "icons");
         Load();
     }
 
@@ -117,14 +120,63 @@ public sealed class WorkspaceService
         {
             Workspace? item = _items.FirstOrDefault(w => w.Id == updated.Id)
                 ?? throw new InvalidOperationException("工作空间不存在");
+            string? oldIcon = item.Icon;
             if (!string.IsNullOrWhiteSpace(updated.Name))
                 item.Name = updated.Name.Trim();
             item.Color = string.IsNullOrWhiteSpace(updated.Color) ? item.Color : updated.Color;
-            item.Icon = string.IsNullOrWhiteSpace(updated.Icon) ? null : TruncateIcon(updated.Icon);
+            item.Icon = WorkspaceIcon.Normalize(updated.Icon);
             item.ShellId = string.IsNullOrWhiteSpace(updated.ShellId) ? null : updated.ShellId;
             item.StartupCommand = string.IsNullOrWhiteSpace(updated.StartupCommand) ? null : updated.StartupCommand!.Trim();
             SaveLocked();
+            if (!string.Equals(oldIcon, item.Icon, StringComparison.Ordinal))
+                DeleteIconFileLocked(oldIcon);
             return Clone(item);
+        }
+    }
+
+    /// <summary>把用户选择的图片复制到图标目录，返回可直接写入 Workspace.Icon 的引用。</summary>
+    public string ImportIcon(string sourcePath)
+    {
+        string full = NormalizePath(sourcePath);
+        if (string.IsNullOrWhiteSpace(full) || !File.Exists(full))
+            throw new InvalidOperationException("图片文件不存在：" + sourcePath);
+        string ext = Path.GetExtension(full).ToLowerInvariant();
+        if (!WorkspaceIcon.AllowedImageExtensions.Contains(ext))
+            throw new InvalidOperationException("图标仅支持 png、jpg、ico、svg 格式");
+        var info = new FileInfo(full);
+        if (info.Length <= 0)
+            throw new InvalidOperationException("图标文件为空");
+        if (info.Length > WorkspaceIcon.MaxImageBytes)
+            throw new InvalidOperationException("图标文件不能超过 4 MB");
+
+        Directory.CreateDirectory(_iconDirectory);
+        string fileName = Guid.NewGuid().ToString("N") + ext;
+        string target = Path.Combine(_iconDirectory, fileName);
+        File.Copy(full, target, overwrite: false);
+        return WorkspaceIcon.ImagePrefix + fileName;
+    }
+
+    /// <summary>删除图标目录中的图片文件（忽略非图片引用与已不存在的文件）。</summary>
+    public void DeleteIconImage(string? icon)
+    {
+        lock (_gate)
+            DeleteIconFileLocked(icon);
+    }
+
+    private void DeleteIconFileLocked(string? icon)
+    {
+        string? fileName = WorkspaceIcon.GetImageFileName(icon);
+        if (fileName is null)
+            return;
+        try
+        {
+            string path = Path.Combine(_iconDirectory, fileName);
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // 文件被占用等情况下忽略，残留文件不影响功能
         }
     }
 
@@ -144,11 +196,14 @@ public sealed class WorkspaceService
     {
         lock (_gate)
         {
-            if (_items.RemoveAll(w => w.Id == id) == 0)
+            Workspace? removed = _items.FirstOrDefault(w => w.Id == id);
+            if (removed is null)
                 return;
+            _items.Remove(removed);
             for (int i = 0; i < _items.Count; i++)
                 _items[i].Order = i;
             SaveLocked();
+            DeleteIconFileLocked(removed.Icon);
         }
     }
 
@@ -189,13 +244,6 @@ public sealed class WorkspaceService
         {
             return "";
         }
-    }
-
-    /// <summary>图标允许是单个 emoji 或短文本（含 ZWJ 组合序列），限制长度避免脏数据。</summary>
-    private static string TruncateIcon(string icon)
-    {
-        string trimmed = icon.Trim();
-        return trimmed.Length <= 32 ? trimmed : trimmed[..32];
     }
 
     private static Workspace Clone(Workspace w) => new()

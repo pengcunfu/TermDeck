@@ -24,6 +24,8 @@ public static class AppPaths
 
     public static string WorkspacesFile => Path.Combine(UserDataDirectory, "workspaces.json");
 
+    public static string IconsDirectory => Path.Combine(UserDataDirectory, "icons");
+
     public static string SessionFile => Path.Combine(UserDataDirectory, "session.json");
 
     public static string LogDirectory => Path.Combine(LocalDataDirectory, "logs");
@@ -32,6 +34,7 @@ public static class AppPaths
     {
         Directory.CreateDirectory(UserDataDirectory);
         Directory.CreateDirectory(LocalDataDirectory);
+        Directory.CreateDirectory(IconsDirectory);
         Directory.CreateDirectory(LogDirectory);
     }
 }

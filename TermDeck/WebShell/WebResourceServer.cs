@@ -21,13 +21,19 @@ internal sealed class WebResourceServer : IDisposable
 
     private readonly CoreWebView2Environment _environment;
     private readonly Func<string, string, string?> _resolve;
+    private readonly Func<string, string?> _resolveIcon;
     private CoreWebView2? _core;
 
     /// <param name="resolve">(workspaceId, relativePath) → 绝对路径；非法或越界时返回 null。</param>
-    public WebResourceServer(CoreWebView2Environment environment, Func<string, string, string?> resolve)
+    /// <param name="resolveIcon">图标文件名 → 图标目录内的绝对路径；非法时返回 null。</param>
+    public WebResourceServer(
+        CoreWebView2Environment environment,
+        Func<string, string, string?> resolve,
+        Func<string, string?> resolveIcon)
     {
         _environment = environment;
         _resolve = resolve;
+        _resolveIcon = resolveIcon;
     }
 
     public void Attach(CoreWebView2 core)
@@ -52,12 +58,20 @@ internal sealed class WebResourceServer : IDisposable
                 return;
             }
 
-            string workspaceId = GetQueryValue(uri.Query, "workspaceId") ?? "";
-            string relPath = GetQueryValue(uri.Query, "path") ?? "";
             string? full = null;
             try
             {
-                full = _resolve(workspaceId, relPath);
+                if (string.Equals(uri.AbsolutePath, "/icon", StringComparison.OrdinalIgnoreCase))
+                {
+                    string iconName = GetQueryValue(uri.Query, "name") ?? "";
+                    full = _resolveIcon(iconName);
+                }
+                else
+                {
+                    string workspaceId = GetQueryValue(uri.Query, "workspaceId") ?? "";
+                    string relPath = GetQueryValue(uri.Query, "path") ?? "";
+                    full = _resolve(workspaceId, relPath);
+                }
             }
             catch
             {

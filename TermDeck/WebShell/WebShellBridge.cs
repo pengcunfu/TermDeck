@@ -39,6 +39,7 @@ internal sealed class WebShellBridge : IDisposable
     private readonly ClaudeEventWatcher _claudeEvents;
     private bool _disposed;
     private bool _folderPickerOpen;
+    private bool _iconPickerOpen;
 
     public WebShellBridge(CoreWebView2 core, WebShellWindow window)
     {
@@ -308,6 +309,38 @@ internal sealed class WebShellBridge : IDisposable
                     workspace.StartupCommand = GetString(parameters, "startupCommand");
                 return CoreServices.Workspaces.Update(workspace);
             }
+
+            case "workspace.pickIcon":
+            {
+                if (_iconPickerOpen)
+                    return new { icon = (string?)null };
+                _iconPickerOpen = true;
+                try
+                {
+                    var dialog = new Microsoft.Win32.OpenFileDialog
+                    {
+                        Title = "选择工作空间图标",
+                        Multiselect = false,
+                        Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.ico;*.svg)|*.png;*.jpg;*.jpeg;*.ico;*.svg",
+                    };
+                    if (dialog.ShowDialog(_window) != true)
+                        return new { icon = (string?)null };
+                    string icon = CoreServices.Workspaces.ImportIcon(dialog.FileName);
+                    return new { icon = (string?)icon };
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException(ex.Message, ex);
+                }
+                finally
+                {
+                    _iconPickerOpen = false;
+                }
+            }
+
+            case "workspace.discardIcon":
+                CoreServices.Workspaces.DeleteIconImage(GetString(parameters, "icon"));
+                return new { ok = true };
 
             case "workspace.remove":
             {
