@@ -1,0 +1,408 @@
+import { defineStore } from 'pinia'
+import { rpc } from '@/bridge/rpc'
+import { base64ToBytes } from '@/utils/base64'
+import type { TerminalSessionInfo } from '@/bridge/contracts'
+
+export interface PaneLeaf {
+  type: 'leaf'
+  id: string
+  sessionId?: string
+  shellId?: string
+  command?: string
+  title?: string
+  status: 'pending' | 'running' | 'exited' | 'error'
+  exitCode?: number
+  error?: string
+}
+
+export interface PaneSplit {
+  type: 'split'
+  id: string
+  dir: 'row' | 'col'
+  ratio: number
+  first: PaneNode
+  second: PaneNode
+}
+
+export type PaneNode = PaneLeaf | PaneSplit
+
+export interface TerminalTab {
+  id: string
+  title: string
+  root: PaneNode
+}
+
+export interface WorkspaceTerminals {
+  tabs: TerminalTab[]
+  activeTabId: string
+}
+
+export interface SerializedLeaf {
+  type: 'leaf'
+  shellId?: string
+  command?: string
+  title?: string
+}
+export interface SerializedSplit {
+  type: 'split'
+  dir: 'row' | 'col'
+  ratio: number
+  first: SerializedNode
+  second: SerializedNode
+}
+export type SerializedNode = SerializedLeaf | SerializedSplit
+
+export interface SerializedTab {
+  id: string
+  title: string
+  root: SerializedNode
+}
+
+export interface SerializedWorkspaceTerminals {
+  tabs: SerializedTab[]
+  activeTabId: string
+}
+
+// 输出分发：TerminalPane 挂载后注册 writer，未注册前的数据先缓存
+const writers = new Map<string, (bytes: Uint8Array) => void>()
+const pendingData = new Map<string, Uint8Array[]>()
+
+export function registerTerminalWriter(sessionId: string, writer: (bytes: Uint8Array) => void): () => void {
+  writers.set(sessionId, writer)
+  const pending = pendingData.get(sessionId)
+  if (pending) {
+    pendingData.delete(sessionId)
+    for (const chunk of pending) writer(chunk)
+  }
+  return () => {
+    if (writers.get(sessionId) === writer) writers.delete(sessionId)
+  }
+}
+
+function newId(): string {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
+}
+
+function makeLeaf(opts?: { shellId?: string; command?: string; title?: string }): PaneLeaf {
+  return {
+    type: 'leaf',
+    id: newId(),
+    shellId: opts?.shellId,
+    command: opts?.command,
+    title: opts?.title,
+    status: 'pending',
+  }
+}
+
+function walkLeaves(node: PaneNode, visit: (leaf: PaneLeaf) => void) {
+  if (node.type === 'leaf') visit(node)
+  else {
+    walkLeaves(node.first, visit)
+    walkLeaves(node.second, visit)
+  }
+}
+
+function serializeNode(node: PaneNode): SerializedNode {
+  if (node.type === 'leaf') {
+    return {
+      type: 'leaf',
+      shellId: node.shellId,
+      command: node.command,
+      title: node.title,
+    }
+  }
+  return {
+    type: 'split',
+    dir: node.dir,
+    ratio: node.ratio,
+    first: serializeNode(node.first),
+    second: serializeNode(node.second),
+  }
+}
+
+function deserializeNode(node: SerializedNode): PaneNode {
+  if (node.type === 'leaf') {
+    return makeLeaf({ shellId: node.shellId, command: node.command, title: node.title })
+  }
+  return {
+    type: 'split',
+    id: newId(),
+    dir: node.dir === 'col' ? 'col' : 'row',
+    ratio: typeof node.ratio === 'number' ? Math.min(0.9, Math.max(0.1, node.ratio)) : 0.5,
+    first: deserializeNode(node.first),
+    second: deserializeNode(node.second),
+  }
+}
+
+export const useTerminalsStore = defineStore('terminals', {
+  state: () => ({
+    byWorkspace: {} as Record<string, WorkspaceTerminals>,
+    mounted: [] as string[],
+    focusedPane: {} as Record<string, string>,
+    eventsBound: false,
+  }),
+  actions: {
+    bindEvents() {
+      if (this.eventsBound) return
+      this.eventsBound = true
+      rpc.on('terminal.data', ({ sessionId, data }) => {
+        const bytes = base64ToBytes(data)
+        const writer = writers.get(sessionId)
+        if (writer) writer(bytes)
+        else {
+          const list = pendingData.get(sessionId) ?? []
+          list.push(bytes)
+          pendingData.set(sessionId, list)
+        }
+      })
+      rpc.on('terminal.exit', ({ sessionId, exitCode }) => {
+        this.markExited(sessionId, exitCode)
+      })
+    },
+
+    ensure(wsId: string): WorkspaceTerminals {
+      if (!this.byWorkspace[wsId]) {
+        this.byWorkspace[wsId] = { tabs: [], activeTabId: '' }
+      }
+      return this.byWorkspace[wsId]
+    },
+
+    activeTab(wsId: string): TerminalTab | undefined {
+      const state = this.byWorkspace[wsId]
+      if (!state) return undefined
+      return state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0]
+    },
+
+    firstLeafId(wsId: string): string {
+      const tab = this.activeTab(wsId)
+      if (!tab) return ''
+      const find = (node: PaneNode): string => (node.type === 'leaf' ? node.id : find(node.first) || find(node.second))
+      return find(tab.root)
+    },
+
+    setFocusedPane(wsId: string, paneId: string) {
+      this.focusedPane[wsId] = paneId
+    },
+
+    createTab(wsId: string, opts?: { shellId?: string; command?: string; title?: string }): string {
+      const state = this.ensure(wsId)
+      const leaf = makeLeaf(opts)
+      const title = opts?.title || (opts?.command ? opts.command.split(/\s+/)[0] : '终端')
+      const tab: TerminalTab = { id: newId(), title, root: leaf }
+      state.tabs.push(tab)
+      state.activeTabId = tab.id
+      return tab.id
+    },
+
+    splitPane(wsId: string, paneId: string, dir: 'row' | 'col', opts?: { shellId?: string; command?: string; title?: string }): string {
+      const state = this.byWorkspace[wsId]
+      const tab = this.activeTab(wsId)
+      if (!state || !tab) return ''
+      let newLeafId = ''
+      const replace = (node: PaneNode): PaneNode => {
+        if (node.type === 'leaf') {
+          if (node.id !== paneId) return node
+          const leaf = makeLeaf(opts)
+          newLeafId = leaf.id
+          return { type: 'split', id: newId(), dir, ratio: 0.5, first: node, second: leaf }
+        }
+        node.first = replace(node.first)
+        node.second = replace(node.second)
+        return node
+      }
+      tab.root = replace(tab.root)
+      return newLeafId
+    },
+
+    closePane(wsId: string, paneId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const tab = state.tabs.find((t) => {
+        let found = false
+        walkLeaves(t.root, (leaf) => {
+          if (leaf.id === paneId) found = true
+        })
+        return found
+      })
+      if (!tab) return
+      let closingSession = ''
+      walkLeaves(tab.root, (leaf) => {
+        if (leaf.id === paneId && leaf.sessionId) closingSession = leaf.sessionId
+      })
+      if (closingSession) {
+        pendingData.delete(closingSession)
+        void rpc.invoke('terminal.close', { sessionId: closingSession }).catch(() => {})
+      }
+      const remove = (node: PaneNode): PaneNode | null => {
+        if (node.type === 'leaf') return node.id === paneId ? null : node
+        const first = remove(node.first)
+        const second = remove(node.second)
+        if (first === null && second === null) return null
+        if (first === null) return second
+        if (second === null) return first
+        node.first = first
+        node.second = second
+        return node
+      }
+      const newRoot = remove(tab.root)
+      if (newRoot === null) this.closeTab(wsId, tab.id)
+      else tab.root = newRoot
+    },
+
+    closeTab(wsId: string, tabId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const index = state.tabs.findIndex((t) => t.id === tabId)
+      if (index < 0) return
+      const tab = state.tabs[index]
+      walkLeaves(tab.root, (leaf) => {
+        if (leaf.sessionId) {
+          pendingData.delete(leaf.sessionId)
+          void rpc.invoke('terminal.close', { sessionId: leaf.sessionId }).catch(() => {})
+        }
+      })
+      state.tabs.splice(index, 1)
+      if (state.activeTabId === tabId) {
+        const next = state.tabs[index] ?? state.tabs[index - 1]
+        state.activeTabId = next?.id ?? ''
+      }
+    },
+
+    setActiveTab(wsId: string, tabId: string) {
+      const state = this.byWorkspace[wsId]
+      if (state) state.activeTabId = tabId
+    },
+
+    renameTab(wsId: string, tabId: string, title: string) {
+      const state = this.byWorkspace[wsId]
+      const tab = state?.tabs.find((t) => t.id === tabId)
+      if (tab && title.trim()) tab.title = title.trim()
+    },
+
+    setRatio(wsId: string, splitId: string, ratio: number) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const clamped = Math.min(0.9, Math.max(0.1, ratio))
+      const visit = (node: PaneNode) => {
+        if (node.type === 'split') {
+          if (node.id === splitId) node.ratio = clamped
+          else {
+            visit(node.first)
+            visit(node.second)
+          }
+        }
+      }
+      for (const tab of state.tabs) visit(tab.root)
+    },
+
+    setSession(paneId: string, info: TerminalSessionInfo) {
+      for (const ws of Object.values(this.byWorkspace)) {
+        for (const tab of ws.tabs) {
+          walkLeaves(tab.root, (leaf) => {
+            if (leaf.id === paneId) {
+              leaf.sessionId = info.sessionId
+              leaf.shellId = info.shellId
+              leaf.status = info.exited ? 'exited' : 'running'
+              leaf.exitCode = info.exitCode
+              leaf.error = undefined
+              if (!leaf.title) leaf.title = info.title
+            }
+          })
+        }
+      }
+    },
+
+    setPaneError(paneId: string, message: string) {
+      for (const ws of Object.values(this.byWorkspace)) {
+        for (const tab of ws.tabs) {
+          walkLeaves(tab.root, (leaf) => {
+            if (leaf.id === paneId) {
+              leaf.status = 'error'
+              leaf.error = message
+            }
+          })
+        }
+      }
+    },
+
+    restartPane(wsId: string, paneId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      for (const tab of state.tabs) {
+        walkLeaves(tab.root, (leaf) => {
+          if (leaf.id === paneId) {
+            if (leaf.sessionId) {
+              pendingData.delete(leaf.sessionId)
+              void rpc.invoke('terminal.close', { sessionId: leaf.sessionId }).catch(() => {})
+            }
+            leaf.sessionId = undefined
+            leaf.status = 'pending'
+            leaf.exitCode = undefined
+            leaf.error = undefined
+          }
+        })
+      }
+    },
+
+    markExited(sessionId: string, exitCode: number) {
+      for (const ws of Object.values(this.byWorkspace)) {
+        for (const tab of ws.tabs) {
+          walkLeaves(tab.root, (leaf) => {
+            if (leaf.sessionId === sessionId) {
+              leaf.status = 'exited'
+              leaf.exitCode = exitCode
+            }
+          })
+        }
+      }
+    },
+
+    mountWorkspace(wsId: string) {
+      if (!this.mounted.includes(wsId)) this.mounted.push(wsId)
+    },
+
+    /** 移除工作空间：关闭它的所有终端会话并从挂载列表移除。 */
+    dropWorkspace(wsId: string) {
+      const state = this.byWorkspace[wsId]
+      if (state) {
+        for (const tab of state.tabs) {
+          walkLeaves(tab.root, (leaf) => {
+            if (leaf.sessionId) {
+              pendingData.delete(leaf.sessionId)
+              void rpc.invoke('terminal.close', { sessionId: leaf.sessionId }).catch(() => {})
+            }
+          })
+        }
+      }
+      delete this.byWorkspace[wsId]
+      delete this.focusedPane[wsId]
+      this.mounted = this.mounted.filter((id) => id !== wsId)
+    },
+
+    serializeWorkspace(wsId: string): SerializedWorkspaceTerminals | undefined {
+      const state = this.byWorkspace[wsId]
+      if (!state || state.tabs.length === 0) return undefined
+      return {
+        tabs: state.tabs.map((t) => ({ id: t.id, title: t.title, root: serializeNode(t.root) })),
+        activeTabId: state.activeTabId,
+      }
+    },
+
+    restoreWorkspace(wsId: string, data: SerializedWorkspaceTerminals | undefined) {
+      if (!data || !Array.isArray(data.tabs) || data.tabs.length === 0) return
+      const tabs: TerminalTab[] = []
+      for (const tab of data.tabs) {
+        try {
+          tabs.push({ id: tab.id || newId(), title: tab.title || '终端', root: deserializeNode(tab.root) })
+        } catch {
+          // 损坏的标签忽略
+        }
+      }
+      if (tabs.length === 0) return
+      this.byWorkspace[wsId] = {
+        tabs,
+        activeTabId: tabs.some((t) => t.id === data.activeTabId) ? data.activeTabId : tabs[0].id,
+      }
+    },
+  },
+})

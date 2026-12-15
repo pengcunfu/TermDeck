@@ -1,0 +1,34 @@
+# AGENTS.md
+
+给在本仓库工作的 AI 编码助手（Claude Code / Cursor / Codex 等）的说明。写代码前先读本页。
+
+## 项目
+
+**TermDeck**（显示名「燧岚终端台」）：Windows 多终端 / 多工作空间管理工具。.NET 10 + WPF 薄宿主 + Vue 3 单页界面，主窗口由一个 WebView2 承载 SPA；进程内 WebMessage JSON-RPC 调用服务层，无本地 HTTP。解决方案是 `TermDeck.sln`。
+
+- `TermDeck/`：WPF 薄宿主（无边框窗口、WebView2 初始化、bridge、files.local 媒体服务）。程序集 / 进程 / 产物名是 `TermDeck`
+- `TermDeck.Core/`：服务层，可单测。模块按目录组织：`Workspaces`（工作空间）、`Terminal`（ConPTY：`Native/ConPtyNative` + `Services/ConPtySession` + `TerminalManager` + `ShellCatalog`）、`Files`（文件树 / 读写 / 监听 / 类型检测 / 编码 / Markdown）、`Git`（`GitCli` + 解析器 + `GitService`）、`Session`（前端 JSON 会话存取）、`Services/CoreServices`（静态服务定位器）
+- `TermDeck.Tests/`：xunit，只引用 Core；解析器、路径安全、编码、ConPTY（cmd 回显）都有测试
+- `webui/`：Vue 3 + Vite + TS + Pinia + Element Plus；终端 xterm.js、编辑器 Monaco（`src/utils/monaco.ts` 统一初始化 worker 与主题）
+- `scripts/`：`stop-app` / `publish` / `verify-version`
+
+## 硬性约定
+
+1. 前后端契约改动必须两处同步：`webui/src/bridge/contracts.ts` 与 `TermDeck/WebShell/WebShellBridge.cs` 的 `DispatchAsync` switch。
+2. Makefile 保持纯 ASCII（`LC_ALL=C grep -c '[^ -~	]' Makefile` 必须为 0）。
+3. 版本三处同改：根 `VERSION`、`TermDeck/TermDeck.csproj` 的 `<Version>`、`CHANGELOG.md` 顶部条目；`make verify` 校验。
+4. 中文提交信息，不附加任何 AI 署名。
+5. 终端安全相关改动（ConPTY 启动参数、进程树回收、路径越界校验）必须跑 `make test`；`STARTF_USESTDHANDLES` + 空句柄是子进程挂接伪控制台的必要条件，不要删。
+6. Git 命令一律走 `GitCli`（串行、超时、`-z`、`core.quotepath=false`），不要在别处直接 `Process.Start("git")`。
+7. 前端对后端的所有调用走 `@/bridge/rpc`，不要直接 `window.chrome.webview`。
+
+## 常用命令
+
+```bash
+make run         # 日常开发：构建 webui + Debug 启动
+make test        # 单元测试（Release）
+make publish     # 单文件发布（框架依赖）
+make verify      # 版本一致性校验
+```
+
+调试环境变量：`TERMDECK_DATA_DIR`（数据目录）、`TERMDECK_WEBUI_URL`（Vite dev server）、`TERMDECK_WEBUI_DEVTOOLS=1`（DevTools）。

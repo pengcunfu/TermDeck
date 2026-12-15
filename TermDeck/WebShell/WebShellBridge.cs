@@ -1,0 +1,618 @@
+using System.IO;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Windows;
+using System.Windows.Threading;
+using TermDeck.Core;
+using TermDeck.Core.Files.Models;
+using TermDeck.Core.Files.Services;
+using TermDeck.Core.Git.Models;
+using TermDeck.Core.Services;
+using TermDeck.Core.Terminal.Models;
+using TermDeck.Core.Terminal.Services;
+using TermDeck.Core.Workspaces.Models;
+using Microsoft.Web.WebView2.Core;
+
+namespace TermDeck.Host.WebShell;
+
+/// <summary>
+/// Vue SPA 与宿主之间的进程内 JSON-RPC（WebMessage 传输）。
+/// 请求 { id, method, params } → 响应 { id, result } / { id, error }；事件 { event, payload }。
+/// 只接受 termdeck.local（或开发模式 dev server）来源的消息。
+/// </summary>
+internal sealed class WebShellBridge : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private readonly CoreWebView2 _core;
+    private readonly WebShellWindow _window;
+    private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly int _uiThreadId;
+    private readonly SynchronizationContext? _uiContext;
+    private bool _disposed;
+
+    public WebShellBridge(CoreWebView2 core, WebShellWindow window)
+    {
+        _core = core;
+        _window = window;
+        _uiThreadId = Environment.CurrentManagedThreadId;
+        _uiContext = SynchronizationContext.Current;
+
+        CoreServices.Terminals.DataReceived += OnTerminalData;
+        CoreServices.Terminals.SessionExited += OnTerminalExited;
+        CoreServices.Watchers.Changed += OnFilesChanged;
+        foreach (Workspace workspace in CoreServices.Workspaces.List())
+            CoreServices.Watchers.Watch(workspace.Id, workspace.Path);
+    }
+
+    public Task Ready => _ready.Task;
+
+    public bool IsReady => _ready.Task.IsCompletedSuccessfully;
+
+    public void Attach()
+    {
+        _core.WebMessageReceived += OnWebMessageReceived;
+    }
+
+    public void PostEvent(string name, object? payload)
+    {
+        if (_disposed)
+            return;
+        if (Environment.CurrentManagedThreadId == _uiThreadId)
+        {
+            PostEventCore(name, payload);
+        }
+        else if (_uiContext is not null)
+        {
+            _uiContext.Post(_ => PostEventCore(name, payload), null);
+        }
+        else
+        {
+            _window.Dispatcher.BeginInvoke(new Action(() => PostEventCore(name, payload)), DispatcherPriority.Normal);
+        }
+    }
+
+    private void PostEventCore(string name, object? payload)
+    {
+        if (_disposed)
+            return;
+        try
+        {
+            string json = JsonSerializer.Serialize(new { @event = name, payload }, JsonOptions);
+            _core.PostWebMessageAsJson(json);
+        }
+        catch
+        {
+            // 页面销毁/进程退出时忽略
+        }
+    }
+
+    private void OnTerminalData(string sessionId, byte[] data)
+    {
+        PostEvent("terminal.data", new { sessionId, data = Convert.ToBase64String(data) });
+    }
+
+    private void OnTerminalExited(string sessionId, int exitCode)
+    {
+        PostEvent("terminal.exit", new { sessionId, exitCode });
+    }
+
+    private void OnFilesChanged(FileWatcherService.ChangeEvent change)
+    {
+        PostEvent("files.changed", new
+        {
+            workspaceId = change.WorkspaceId,
+            dirs = change.Dirs,
+            full = change.Full,
+            git = change.Git,
+        });
+    }
+
+    private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        long id = 0;
+        try
+        {
+            if (!_window.IsTrustedOrigin(e.Source))
+            {
+                Log($"拒绝来源不明的 WebMessage：{e.Source}");
+                return;
+            }
+
+            using JsonDocument document = JsonDocument.Parse(e.WebMessageAsJson);
+            JsonElement root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.String)
+            {
+                using JsonDocument inner = JsonDocument.Parse(root.GetString() ?? "{}");
+                root = inner.RootElement.Clone();
+            }
+            if (root.ValueKind != JsonValueKind.Object)
+                return;
+            if (!root.TryGetProperty("id", out JsonElement idElement) || !idElement.TryGetInt64(out id))
+                return;
+            if (!root.TryGetProperty("method", out JsonElement methodElement) || methodElement.ValueKind != JsonValueKind.String)
+                return;
+
+            string method = methodElement.GetString() ?? "";
+            JsonElement? parameters = root.TryGetProperty("params", out JsonElement parametersElement)
+                ? parametersElement.Clone()
+                : null;
+
+            object? result = await DispatchAsync(method, parameters).ConfigureAwait(true);
+            PostResult(id, result);
+        }
+        catch (Exception ex)
+        {
+            Log($"RPC 失败: {ex.Message}");
+            if (id != 0)
+                PostError(id, "E_HOST", ex.Message);
+        }
+    }
+
+    private void PostResult(long id, object? result)
+    {
+        if (_disposed)
+            return;
+        try
+        {
+            string json = JsonSerializer.Serialize(new { id, result }, JsonOptions);
+            _core.PostWebMessageAsJson(json);
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private void PostError(long id, string code, string message)
+    {
+        if (_disposed)
+            return;
+        try
+        {
+            string json = JsonSerializer.Serialize(new { id, error = new { code, message } }, JsonOptions);
+            _core.PostWebMessageAsJson(json);
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private async Task<object?> DispatchAsync(string method, JsonElement? parameters)
+    {
+        switch (method)
+        {
+            case "app.ready":
+            case "app.info":
+            {
+                var info = new
+                {
+                    name = "燧岚终端台",
+                    version = typeof(WebShellBridge).Assembly.GetName().Version?.ToString(3) ?? "0.1.0",
+                    dataDir = AppPaths.UserDataDirectory,
+                    shells = ShellCatalog.GetShells(),
+                };
+                if (method == "app.ready")
+                    _ready.TrySetResult(true);
+                return info;
+            }
+
+            case "window.minimize":
+                _window.MinimizeWindow();
+                return new { ok = true };
+
+            case "window.toggleMaximize":
+                return new { maximized = _window.ToggleMaximize() };
+
+            case "window.close":
+                _ = _window.Dispatcher.BeginInvoke(new Action(() => _window.CloseWindow()));
+                return new { ok = true };
+
+            case "window.drag":
+                _ = _window.Dispatcher.BeginInvoke(new Action(() => _window.BeginWindowDrag()));
+                return new { ok = true };
+
+            case "workspace.list":
+                return new
+                {
+                    workspaces = CoreServices.Workspaces.List(),
+                    shells = ShellCatalog.GetShells(),
+                };
+
+            case "workspace.pickFolder":
+            {
+                var dialog = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "选择项目文件夹",
+                    Multiselect = false,
+                };
+                bool? ok = dialog.ShowDialog(_window);
+                return new { path = ok == true ? dialog.FolderName : null };
+            }
+
+            case "workspace.add":
+            {
+                string path = GetString(parameters, "path") ?? "";
+                string? name = GetString(parameters, "name");
+                Workspace workspace = CoreServices.Workspaces.Add(path, name);
+                CoreServices.Watchers.Watch(workspace.Id, workspace.Path);
+                return workspace;
+            }
+
+            case "workspace.update":
+            {
+                string id = GetString(parameters, "id") ?? "";
+                Workspace workspace = CoreServices.Workspaces.Get(id)
+                    ?? throw new InvalidOperationException("工作空间不存在");
+                if (Has(parameters, "name"))
+                    workspace.Name = GetString(parameters, "name") ?? workspace.Name;
+                if (Has(parameters, "color"))
+                    workspace.Color = GetString(parameters, "color");
+                if (Has(parameters, "shellId"))
+                    workspace.ShellId = GetString(parameters, "shellId");
+                if (Has(parameters, "startupCommand"))
+                    workspace.StartupCommand = GetString(parameters, "startupCommand");
+                return CoreServices.Workspaces.Update(workspace);
+            }
+
+            case "workspace.remove":
+            {
+                string id = GetString(parameters, "id") ?? "";
+                CoreServices.Watchers.Unwatch(id);
+                CoreServices.Terminals.CloseByWorkspace(id);
+                CoreServices.Workspaces.Remove(id);
+                return new { ok = true };
+            }
+
+            case "workspace.reorder":
+                return new { workspaces = CoreServices.Workspaces.Reorder(GetStringList(parameters, "ids")) };
+
+            case "workspace.touch":
+                CoreServices.Workspaces.Touch(GetString(parameters, "id") ?? "");
+                return new { ok = true };
+
+            // ---------------- terminal ----------------
+
+            case "terminal.create":
+            {
+                string workspaceId = GetString(parameters, "workspaceId") ?? "";
+                Workspace workspace = CoreServices.Workspaces.Get(workspaceId)
+                    ?? throw new InvalidOperationException("工作空间不存在");
+                string? shellId = GetString(parameters, "shellId") ?? workspace.ShellId;
+                short cols = (short)Math.Clamp(GetInt(parameters, "cols", 80), 2, 500);
+                short rows = (short)Math.Clamp(GetInt(parameters, "rows", 24), 1, 300);
+                string? command = GetString(parameters, "command");
+                string? title = GetString(parameters, "title");
+                return CoreServices.Terminals.Create(workspace.Id, workspace.Path, shellId, cols, rows, command, title);
+            }
+
+            case "terminal.write":
+            {
+                string sessionId = GetString(parameters, "sessionId") ?? "";
+                string data = GetString(parameters, "data") ?? "";
+                if (data.Length == 0)
+                    return new { ok = true };
+                byte[] bytes = Convert.FromBase64String(data);
+                await Task.Run(() => CoreServices.Terminals.Write(sessionId, bytes)).ConfigureAwait(true);
+                return new { ok = true };
+            }
+
+            case "terminal.resize":
+            {
+                string sessionId = GetString(parameters, "sessionId") ?? "";
+                short cols = (short)Math.Clamp(GetInt(parameters, "cols", 80), 2, 500);
+                short rows = (short)Math.Clamp(GetInt(parameters, "rows", 24), 1, 300);
+                await Task.Run(() => CoreServices.Terminals.Resize(sessionId, cols, rows)).ConfigureAwait(true);
+                return new { ok = true };
+            }
+
+            case "terminal.close":
+                return new { ok = CoreServices.Terminals.Close(GetString(parameters, "sessionId") ?? "") };
+
+            case "terminal.buffer":
+            {
+                string sessionId = GetString(parameters, "sessionId") ?? "";
+                TerminalSessionInfo? info = CoreServices.Terminals.GetInfo(sessionId);
+                byte[] buffer = CoreServices.Terminals.GetBuffer(sessionId);
+                return new
+                {
+                    data = Convert.ToBase64String(buffer),
+                    exited = info?.Exited ?? true,
+                    exitCode = info?.ExitCode,
+                };
+            }
+
+            case "terminal.list":
+                return new { sessions = CoreServices.Terminals.List() };
+
+            // ---------------- files ----------------
+
+            case "files.list":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string path = GetString(parameters, "path") ?? "";
+                bool showHidden = GetBool(parameters, "showHidden", true);
+                return CoreServices.Files.List(root, path, showHidden);
+            }
+
+            case "files.read":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string path = GetString(parameters, "path") ?? "";
+                return CoreServices.Files.Read(root, path);
+            }
+
+            case "files.write":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string path = GetString(parameters, "path") ?? "";
+                string content = GetString(parameters, "content") ?? "";
+                string encoding = GetString(parameters, "encoding") ?? "utf-8";
+                string eol = GetString(parameters, "eol") ?? "lf";
+                double? expected = GetDouble(parameters, "expectedMtimeMs");
+                return CoreServices.Files.Write(root, path, content, encoding, eol, expected);
+            }
+
+            case "files.markdown":
+                return new { html = WorkspaceFileService.MarkdownToHtml(GetString(parameters, "markdown") ?? "") };
+
+            case "files.openExternal":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string path = GetString(parameters, "path") ?? "";
+                string mode = GetString(parameters, "mode") ?? "default";
+                string full = WorkspaceFileService.ResolvePath(root, path);
+                if (mode == "reveal")
+                    WorkspaceFileService.RevealInExplorer(full);
+                else if (mode == "vscode")
+                    WorkspaceFileService.OpenWithVsCode(full);
+                else
+                    WorkspaceFileService.OpenExternal(full);
+                return new { ok = true };
+            }
+
+            // ---------------- git ----------------
+
+            case "git.status":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                return await CoreServices.Git.GetStatusAsync(root).ConfigureAwait(true);
+            }
+
+            case "git.diff":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                string path = GetString(parameters, "path") ?? "";
+                string? origPath = GetString(parameters, "origPath");
+                bool staged = GetBool(parameters, "staged");
+                bool untracked = GetBool(parameters, "untracked");
+                return await CoreServices.Git.GetDiffAsync(repoRoot, path, origPath, staged, untracked).ConfigureAwait(true);
+            }
+
+            case "git.stage":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.StageAsync(repoRoot, GetStringList(parameters, "paths")).ConfigureAwait(true);
+            }
+
+            case "git.unstage":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.UnstageAsync(repoRoot, GetStringList(parameters, "paths")).ConfigureAwait(true);
+            }
+
+            case "git.discard":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.DiscardAsync(repoRoot, GetStringList(parameters, "paths")).ConfigureAwait(true);
+            }
+
+            case "git.deleteUntracked":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return CoreServices.Git.DeleteUntracked(repoRoot, GetStringList(parameters, "paths"));
+            }
+
+            case "git.commit":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.CommitAsync(repoRoot, GetString(parameters, "message") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.branches":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return new { branches = await CoreServices.Git.GetBranchesAsync(repoRoot).ConfigureAwait(true) };
+            }
+
+            case "git.checkout":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.CheckoutAsync(repoRoot, GetString(parameters, "name") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.createBranch":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.CreateBranchAsync(repoRoot, GetString(parameters, "name") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.log":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return new { commits = await CoreServices.Git.GetLogAsync(repoRoot, GetInt(parameters, "limit", 100)).ConfigureAwait(true) };
+            }
+
+            case "git.commitDetail":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.GetCommitDetailAsync(repoRoot, GetString(parameters, "sha") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.commitFileDiff":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.GetCommitFileDiffAsync(
+                    repoRoot,
+                    GetString(parameters, "sha") ?? "",
+                    GetString(parameters, "path") ?? "",
+                    GetString(parameters, "origPath"),
+                    GetString(parameters, "status") ?? "").ConfigureAwait(true);
+            }
+
+            // ---------------- session ----------------
+
+            case "session.load":
+                return new { data = CoreServices.Session.LoadRaw() };
+
+            case "session.save":
+                return new { ok = CoreServices.Session.SaveRaw(GetString(parameters, "data") ?? "{}") };
+
+            case "log.error":
+            {
+                string message = GetString(parameters, "message") ?? "";
+                string? stack = GetString(parameters, "stack");
+                string? source = GetString(parameters, "source");
+                Log($"[{source}] {message}\n{stack}");
+                return new { ok = true };
+            }
+
+            default:
+                throw new InvalidOperationException($"未知方法：{method}");
+        }
+    }
+
+    private static (string Root, Workspace Workspace) RequireWorkspace(JsonElement? parameters)
+    {
+        string workspaceId = GetString(parameters, "workspaceId") ?? "";
+        Workspace workspace = CoreServices.Workspaces.Get(workspaceId)
+            ?? throw new InvalidOperationException("工作空间不存在");
+        return (workspace.Path, workspace);
+    }
+
+    private static string RequireRepoRoot(JsonElement? parameters)
+    {
+        string repoRoot = GetString(parameters, "repoRoot") ?? "";
+        if (string.IsNullOrWhiteSpace(repoRoot))
+            throw new InvalidOperationException("缺少仓库路径");
+        string full;
+        try
+        {
+            full = Path.GetFullPath(repoRoot).TrimEnd('\\', '/');
+        }
+        catch
+        {
+            throw new InvalidOperationException("仓库路径不合法");
+        }
+        // 只允许操作已登记工作空间自身或包含工作空间的上级目录（工作空间可能是仓库子目录）
+        bool allowed = CoreServices.Workspaces.List().Any(ws =>
+        {
+            string wsPath = Path.GetFullPath(ws.Path).TrimEnd('\\', '/');
+            return string.Equals(wsPath, full, StringComparison.OrdinalIgnoreCase)
+                || wsPath.StartsWith(full + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || full.StartsWith(wsPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        });
+        if (!allowed || !Directory.Exists(full))
+            throw new InvalidOperationException("仓库路径不在任何工作空间内");
+        return full;
+    }
+
+    private static string? GetString(JsonElement? parameters, string name)
+    {
+        if (parameters is { ValueKind: JsonValueKind.Object } obj && obj.TryGetProperty(name, out JsonElement value))
+        {
+            if (value.ValueKind == JsonValueKind.String)
+                return value.GetString();
+            if (value.ValueKind == JsonValueKind.Number)
+                return value.GetRawText();
+        }
+        return null;
+    }
+
+    private static int GetInt(JsonElement? parameters, string name, int fallback = 0)
+    {
+        if (parameters is { ValueKind: JsonValueKind.Object } obj && obj.TryGetProperty(name, out JsonElement value))
+        {
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number))
+                return number;
+            if (value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), out int parsed))
+                return parsed;
+        }
+        return fallback;
+    }
+
+    private static double? GetDouble(JsonElement? parameters, string name)
+    {
+        if (parameters is { ValueKind: JsonValueKind.Object } obj && obj.TryGetProperty(name, out JsonElement value))
+        {
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double number))
+                return number;
+        }
+        return null;
+    }
+
+    private static bool GetBool(JsonElement? parameters, string name, bool fallback = false)
+    {
+        if (parameters is { ValueKind: JsonValueKind.Object } obj && obj.TryGetProperty(name, out JsonElement value))
+        {
+            if (value.ValueKind == JsonValueKind.True)
+                return true;
+            if (value.ValueKind == JsonValueKind.False)
+                return false;
+        }
+        return fallback;
+    }
+
+    private static List<string> GetStringList(JsonElement? parameters, string name)
+    {
+        var list = new List<string>();
+        if (parameters is { ValueKind: JsonValueKind.Object } obj
+            && obj.TryGetProperty(name, out JsonElement value)
+            && value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in value.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { } text)
+                    list.Add(text);
+            }
+        }
+        return list;
+    }
+
+    private static bool Has(JsonElement? parameters, string name) =>
+        parameters is { ValueKind: JsonValueKind.Object } obj && obj.TryGetProperty(name, out _);
+
+    private static void Log(string message)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.LogDirectory);
+            File.AppendAllText(
+                Path.Combine(AppPaths.LogDirectory, "bridge.log"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}\n");
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        try { _core.WebMessageReceived -= OnWebMessageReceived; } catch { }
+        CoreServices.Terminals.DataReceived -= OnTerminalData;
+        CoreServices.Terminals.SessionExited -= OnTerminalExited;
+        CoreServices.Watchers.Changed -= OnFilesChanged;
+    }
+}

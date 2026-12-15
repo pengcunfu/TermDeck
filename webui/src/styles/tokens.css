@@ -1,0 +1,26 @@
+:root {
+  --bg: #0f1115;
+  --bg-elevated: #141821;
+  --bg-panel: #161b25;
+  --bg-panel-2: #1b2230;
+  --bg-hover: #212a3a;
+  --bg-active: #263349;
+  --border: #262d3d;
+  --border-strong: #34415b;
+  --text: #d9dee8;
+  --text-dim: #9aa4b8;
+  --text-muted: #6c768b;
+  --accent: #4c8dff;
+  --accent-hover: #6aa1ff;
+  --accent-soft: rgba(76, 141, 255, 0.16);
+  --green: #3fb950;
+  --red: #f85149;
+  --yellow: #d29922;
+  --purple: #a371f7;
+  --cyan: #39c5cf;
+  --titlebar-h: 38px;
+  --statusbar-h: 24px;
+  --radius: 6px;
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+}

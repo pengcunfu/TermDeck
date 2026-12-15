@@ -1,0 +1,295 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using TermDeck.Core;
+using TermDeck.Host.Infrastructure;
+using TermDeck.Host.WebView;
+using Microsoft.Web.WebView2.Core;
+using WebView2 = Microsoft.Web.WebView2.Wpf.WebView2;
+
+namespace TermDeck.Host.WebShell;
+
+/// <summary>主窗口：无边框 WPF 薄宿主 + 一个 WebView2 承载 Vue 界面。</summary>
+public partial class WebShellWindow : Window
+{
+    public const string AppHost = "termdeck.local";
+    public const string AppOrigin = "https://termdeck.local";
+
+    private readonly WebView2 _browser = new();
+    private Task? _initializeTask;
+    private WebShellBridge? _bridge;
+    private WebResourceServer? _resources;
+    private bool _environmentHeld;
+    private bool _allowClose;
+    private string? _lastFailure;
+
+    public WebShellWindow()
+    {
+        InitializeComponent();
+        _browser.Visibility = Visibility.Collapsed;
+        BrowserHost.Children.Add(_browser);
+
+        SourceInitialized += (_, _) => FramelessWindowFrame.Apply(this);
+        StateChanged += (_, _) => PostWindowState();
+
+        // 无边框窗口去掉系统标题栏后，WindowStartupLocation 的居中会包含不存在的标题栏
+        // 高度，导致窗口偏下；这里按工作区手动居中。
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        var area = SystemParameters.WorkArea;
+        Left = area.Left + Math.Max(0, (area.Width - Width) / 2);
+        Top = area.Top + Math.Max(0, (area.Height - Height) / 2);
+    }
+
+    public event EventHandler? BridgeReady;
+
+    internal WebShellBridge? Bridge => _bridge;
+
+    public bool IsBridgeReady => _bridge?.IsReady == true;
+
+    public string? LastFailure => _lastFailure;
+
+    /// <summary>开发模式：设置 TERMDECK_WEBUI_URL 指向 Vite dev server 时直接从那里加载界面。</summary>
+    public static string DevWebUiUrl =>
+        Environment.GetEnvironmentVariable("TERMDECK_WEBUI_URL")?.Trim() ?? "";
+
+    public bool IsTrustedOrigin(string? source)
+    {
+        if (string.IsNullOrWhiteSpace(source) || !Uri.TryCreate(source, UriKind.Absolute, out Uri? uri))
+            return false;
+        if (uri.Scheme == Uri.UriSchemeHttps && string.Equals(uri.Host, AppHost, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        string dev = DevWebUiUrl;
+        if (dev.Length > 0 && Uri.TryCreate(dev, UriKind.Absolute, out Uri? devUri))
+        {
+            return uri.Scheme == devUri.Scheme
+                && string.Equals(uri.Host, devUri.Host, StringComparison.OrdinalIgnoreCase)
+                && uri.Port == devUri.Port;
+        }
+        return false;
+    }
+
+    public void MinimizeWindow() => WindowState = WindowState.Minimized;
+
+    public bool ToggleMaximize()
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        return WindowState == WindowState.Maximized;
+    }
+
+    public void CloseWindow() => Close();
+
+    /// <summary>由 bridge 在 RPC 返回后调度，避免消息处理期间进入模态移动循环。</summary>
+    public void BeginWindowDrag() => FramelessWindowFrame.BeginDrag(this);
+
+    private void PostWindowState()
+    {
+        _bridge?.PostEvent("window.stateChanged", new
+        {
+            state = WindowState switch
+            {
+                WindowState.Minimized => "minimized",
+                WindowState.Maximized => "maximized",
+                _ => "normal",
+            },
+            maximized = WindowState == WindowState.Maximized,
+        });
+    }
+
+    public Task InitializeAsync() => _initializeTask ??= InitializeCoreAsync();
+
+    private async Task InitializeCoreAsync()
+    {
+        try
+        {
+            try
+            {
+                string? version = CoreWebView2Environment.GetAvailableBrowserVersionString();
+                if (string.IsNullOrWhiteSpace(version))
+                    throw new InvalidOperationException("缺少 WebView2 运行时，请安装 Microsoft Edge WebView2 Runtime 后重试。");
+            }
+            catch (Exception ex)
+            {
+                ShowFailure("缺少系统组件", ex.Message);
+                return;
+            }
+
+            CoreWebView2Environment environment = await WebView2EnvironmentFactory.GetSharedAsync().ConfigureAwait(true);
+            Task ensureTask = _browser.EnsureCoreWebView2Async(environment);
+            Task completed = await Task.WhenAny(ensureTask, Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(true);
+            if (!ReferenceEquals(completed, ensureTask))
+                throw new TimeoutException("界面初始化超时（10 秒）。请检查是否有另一个 TermDeck 实例占用同一用户数据目录。");
+            await ensureTask.ConfigureAwait(true);
+
+            CoreWebView2 core = _browser.CoreWebView2 ?? throw new InvalidOperationException("界面核心未就绪");
+            WebView2EnvironmentFactory.AddRef();
+            _environmentHeld = true;
+
+            ConfigureCore(core);
+
+            _resources = new WebResourceServer(environment, ResolveWorkspaceFile);
+            _resources.Attach(core);
+
+            _bridge = new WebShellBridge(core, this);
+            _bridge.Attach();
+            _ = _bridge.Ready.ContinueWith(
+                _ => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    PostWindowState();
+                    BridgeReady?.Invoke(this, EventArgs.Empty);
+                })),
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnRanToCompletion,
+                TaskScheduler.Default);
+
+            core.SetVirtualHostNameToFolderMapping(AppHost, WebUiAssets.Root, CoreWebView2HostResourceAccessKind.Allow);
+
+            _browser.Visibility = Visibility.Visible;
+            BrowserHost.Visibility = Visibility.Visible;
+            Placeholder.Visibility = Visibility.Collapsed;
+            core.Navigate(string.IsNullOrEmpty(DevWebUiUrl) ? $"{AppOrigin}/index.html" : DevWebUiUrl);
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex);
+            ShowFailure("界面启动失败", ex.Message);
+        }
+    }
+
+    /// <summary>files.local 解析器：只允许访问已登记工作空间内的文件。</summary>
+    private string? ResolveWorkspaceFile(string workspaceId, string relativePath)
+    {
+        try
+        {
+            var workspace = TermDeck.Core.Services.CoreServices.Workspaces.Get(workspaceId);
+            if (workspace is null)
+                return null;
+            return TermDeck.Core.Files.Services.WorkspaceFileService.ResolvePath(workspace.Path, relativePath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void ConfigureCore(CoreWebView2 core)
+    {
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.AreDevToolsEnabled = Debugger.IsAttached
+            || string.Equals(Environment.GetEnvironmentVariable("TERMDECK_WEBUI_DEVTOOLS"), "1", StringComparison.Ordinal);
+        core.Settings.AreDefaultContextMenusEnabled = true;
+        core.Settings.IsZoomControlEnabled = false;
+        core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.IsGeneralAutofillEnabled = false;
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.IsSwipeNavigationEnabled = false;
+        core.Settings.IsPinchZoomEnabled = false;
+        core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+
+        core.NavigationStarting += OnNavigationStarting;
+        core.NewWindowRequested += OnNewWindowRequested;
+        core.ProcessFailed += OnProcessFailed;
+        core.DownloadStarting += (_, e) => e.Cancel = true;
+    }
+
+    private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(e.Uri)
+            || string.Equals(e.Uri, "about:blank", StringComparison.OrdinalIgnoreCase))
+            return;
+        if (IsTrustedOrigin(e.Uri))
+            return;
+
+        e.Cancel = true;
+        TryOpenExternal(e.Uri);
+    }
+
+    private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        e.Handled = true;
+        TryOpenExternal(e.Uri);
+    }
+
+    private void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        App.LogError(new InvalidOperationException($"WebView2 进程异常: {e.ProcessFailedKind} {e.Reason}"));
+    }
+
+    private static void TryOpenExternal(string? uri)
+    {
+        if (string.IsNullOrWhiteSpace(uri))
+            return;
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out Uri? parsed))
+            return;
+        if (parsed.Scheme is not ("http" or "https" or "mailto"))
+            return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(parsed.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch
+        {
+            // 打开失败忽略
+        }
+    }
+
+    private void ShowFailure(string title, string detail)
+    {
+        _lastFailure = $"{title}: {detail}";
+        FailureTitle.Text = title;
+        FailureDetail.Text = detail;
+        FailurePanel.Visibility = Visibility.Visible;
+        Placeholder.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        _ = InitializeAsync();
+    }
+
+    private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_allowClose)
+            return;
+        _allowClose = true;
+        _bridge?.Dispose();
+        _resources?.Dispose();
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        if (_environmentHeld)
+        {
+            WebView2EnvironmentFactory.Release();
+            _environmentHeld = false;
+        }
+    }
+
+    private void OnCopyFailure(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Clipboard.SetText(_lastFailure ?? FailureDetail.Text);
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private void OnOpenLogFolder(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.LogDirectory);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppPaths.LogDirectory}\"") { UseShellExecute = false });
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private void OnCloseFailureWindow(object sender, RoutedEventArgs e) => Close();
+}

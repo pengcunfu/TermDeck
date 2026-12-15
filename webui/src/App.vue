@@ -1,0 +1,313 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { rpc } from '@/bridge/rpc'
+import { useAppStore } from '@/stores/app'
+import { useWorkspacesStore } from '@/stores/workspaces'
+import { useTerminalsStore } from '@/stores/terminals'
+import { useFilesStore } from '@/stores/files'
+import { useLayoutStore } from '@/stores/layout'
+import { useGitStore } from '@/stores/git'
+import { loadSession, saveSessionNow, scheduleSessionSave } from '@/utils/session'
+import TitleBar from '@/components/layout/TitleBar.vue'
+import WorkspaceRail from '@/components/layout/WorkspaceRail.vue'
+import Sidebar from '@/components/layout/Sidebar.vue'
+import StatusBar from '@/components/layout/StatusBar.vue'
+import Splitter from '@/components/layout/Splitter.vue'
+import TerminalWorkspace from '@/components/terminal/TerminalWorkspace.vue'
+import EditorPanel from '@/components/files/EditorPanel.vue'
+import DiffDialog from '@/components/git/DiffDialog.vue'
+
+const app = useAppStore()
+const workspaces = useWorkspacesStore()
+const terminals = useTerminalsStore()
+const files = useFilesStore()
+const layout = useLayoutStore()
+const git = useGitStore()
+
+const ready = ref(false)
+
+const activeWsId = computed(() => workspaces.activeId)
+const showSidebar = computed(() => !layout.sidebarCollapsed && !!activeWsId.value)
+const showEditor = computed(() => {
+  if (!layout.editorVisible || !activeWsId.value) return false
+  return (files.byWorkspace[activeWsId.value]?.openFiles.length ?? 0) > 0
+})
+
+async function activateWorkspace(id: string) {
+  if (!workspaces.workspaces.some((w) => w.id === id)) return
+  terminals.mountWorkspace(id)
+  const tstate = terminals.ensure(id)
+  if (tstate.tabs.length === 0) {
+    const ws = workspaces.workspaces.find((w) => w.id === id)
+    terminals.createTab(id, {
+      shellId: ws?.shellId,
+      command: ws?.startupCommand || undefined,
+    })
+    terminals.setFocusedPane(id, terminals.firstLeafId(id))
+  }
+  try {
+    await files.restoreIfNeeded(id)
+  } catch {
+    // 单个文件恢复失败不影响整体
+  }
+  const g = git.ensure(id)
+  void git.refresh(id, g.status != null)
+}
+
+async function addWorkspace() {
+  try {
+    const ws = await workspaces.addFromFolder()
+    if (ws) workspaces.setActive(ws.id)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function newTabForActive() {
+  const id = workspaces.activeId
+  if (!id) return
+  terminals.createTab(id, { shellId: workspaces.active?.shellId })
+  terminals.setFocusedPane(id, terminals.firstLeafId(id))
+}
+
+function closeActiveTab() {
+  const id = workspaces.activeId
+  if (!id) return
+  const tab = terminals.activeTab(id)
+  if (tab) terminals.closeTab(id, tab.id)
+}
+
+function splitFocused(dir: 'row' | 'col') {
+  const id = workspaces.activeId
+  if (!id) return
+  const paneId = terminals.focusedPane[id] || terminals.firstLeafId(id)
+  if (!paneId) return
+  const newLeaf = terminals.splitPane(id, paneId, dir)
+  if (newLeaf) terminals.setFocusedPane(id, newLeaf)
+}
+
+function onGlobalKeyDown(event: KeyboardEvent) {
+  if (!ready.value) return
+  const ctrl = event.ctrlKey || event.metaKey
+  if (!ctrl || event.altKey) return
+  const key = event.key.toLowerCase()
+  if (!event.shiftKey && key === 't') {
+    event.preventDefault()
+    event.stopPropagation()
+    newTabForActive()
+  } else if (!event.shiftKey && key === 'w') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeActiveTab()
+  } else if (event.shiftKey && event.code === 'Digit5') {
+    event.preventDefault()
+    event.stopPropagation()
+    splitFocused('row')
+  } else if (event.shiftKey && (event.code === 'Quote' || key === "'" || key === '"')) {
+    event.preventDefault()
+    event.stopPropagation()
+    splitFocused('col')
+  } else if (!event.shiftKey && key === 'b') {
+    event.preventDefault()
+    event.stopPropagation()
+    layout.toggleSidebar()
+  } else if (event.shiftKey && key === 'g') {
+    event.preventDefault()
+    event.stopPropagation()
+    layout.sidebarCollapsed = false
+    layout.sidebarTab = 'git'
+  }
+}
+
+let saveWatcherReady = false
+
+onMounted(async () => {
+  terminals.bindEvents()
+  files.bindEvents()
+  rpc.on('window.stateChanged', ({ maximized }) => {
+    app.maximized = maximized
+  })
+  window.addEventListener('keydown', onGlobalKeyDown, true)
+
+  watch(
+    () => workspaces.activeId,
+    (id) => {
+      if (ready.value && id) void activateWorkspace(id)
+    },
+  )
+
+  try {
+    await app.init()
+    await workspaces.load()
+    const session = await loadSession()
+    if (session?.layout) {
+      if (typeof session.layout.sidebarWidth === 'number') layout.setSidebarWidth(session.layout.sidebarWidth)
+      if (typeof session.layout.editorWidth === 'number') layout.setEditorWidth(session.layout.editorWidth)
+      layout.sidebarCollapsed = !!session.layout.sidebarCollapsed
+      layout.sidebarTab = session.layout.sidebarTab === 'git' ? 'git' : 'files'
+      if (typeof session.layout.editorVisible === 'boolean') layout.editorVisible = session.layout.editorVisible
+    }
+    for (const ws of workspaces.workspaces) {
+      const wsData = session?.workspaces?.[ws.id]
+      terminals.restoreWorkspace(ws.id, wsData?.terminals)
+      files.restoreWorkspace(ws.id, wsData?.files)
+      terminals.ensure(ws.id)
+    }
+    const savedActive = session?.activeWorkspaceId
+    if (savedActive && workspaces.workspaces.some((w) => w.id === savedActive)) {
+      workspaces.activeId = savedActive
+    }
+    ready.value = true
+    if (workspaces.activeId) await activateWorkspace(workspaces.activeId)
+
+    watch(
+      [() => terminals.byWorkspace, () => files.byWorkspace, () => layout.$state, () => workspaces.activeId],
+      () => scheduleSessionSave(),
+      { deep: true },
+    )
+    saveWatcherReady = true
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeyDown, true)
+  if (saveWatcherReady) void saveSessionNow()
+})
+</script>
+
+<template>
+  <div class="app-shell">
+    <TitleBar />
+    <div class="app-main">
+      <WorkspaceRail />
+      <template v-if="showSidebar">
+        <div class="sidebar-wrap" :style="{ width: layout.sidebarWidth + 'px' }">
+          <Sidebar />
+        </div>
+        <Splitter direction="vertical" @resize="(delta: number) => layout.setSidebarWidth(layout.sidebarWidth + delta)" />
+      </template>
+
+      <div class="center">
+        <template v-if="activeWsId">
+          <TerminalWorkspace
+            v-for="id in terminals.mounted"
+            v-show="id === activeWsId"
+            :key="id"
+            :workspace-id="id"
+          />
+        </template>
+        <div v-else class="welcome">
+          <div class="welcome-logo">T</div>
+          <div class="welcome-title">燧岚终端台</div>
+          <div class="welcome-sub">多工作空间 · ConPTY 终端 · 文件预览编辑 · Git 集成</div>
+          <button class="welcome-btn" @click="addWorkspace">添加项目文件夹</button>
+          <div class="welcome-tip">每个工作空间对应一个项目目录，可同时运行多个终端与 Claude Code</div>
+        </div>
+      </div>
+
+      <template v-if="showEditor">
+        <Splitter direction="vertical" @resize="(delta: number) => layout.setEditorWidth(layout.editorWidth - delta)" />
+        <div class="editor-wrap" :style="{ width: layout.editorWidth + 'px' }">
+          <EditorPanel />
+        </div>
+      </template>
+    </div>
+    <StatusBar />
+    <DiffDialog />
+  </div>
+</template>
+
+<style scoped>
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--bg);
+  overflow: hidden;
+}
+.app-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.sidebar-wrap {
+  flex-shrink: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.center {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+.center > * {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.editor-wrap {
+  flex-shrink: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+}
+.welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-dim);
+}
+.welcome-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #4c8dff, #a371f7);
+  color: #fff;
+  font-weight: 700;
+  font-size: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 6px;
+}
+.welcome-title {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+.welcome-sub {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.welcome-btn {
+  margin-top: 14px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13.5px;
+  padding: 9px 22px;
+  cursor: pointer;
+}
+.welcome-btn:hover {
+  background: var(--accent-hover);
+}
+.welcome-tip {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+</style>

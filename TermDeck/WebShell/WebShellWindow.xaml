@@ -1,0 +1,62 @@
+<Window x:Class="TermDeck.Host.WebShell.WebShellWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="燧岚终端台"
+        Width="1440"
+        Height="900"
+        MinWidth="1000"
+        MinHeight="640"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen"
+        ShowInTaskbar="True"
+        Background="#0f1115"
+        Loaded="OnLoaded"
+        Closing="OnClosing"
+        Closed="OnClosed">
+    <Grid x:Name="Root">
+        <StackPanel x:Name="Placeholder"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Width="320">
+            <TextBlock Text="燧岚终端台"
+                       HorizontalAlignment="Center"
+                       FontSize="24"
+                       FontWeight="SemiBold"
+                       Foreground="#e6e9ef" />
+            <TextBlock Text="正在启动界面…"
+                       Margin="0,8,0,16"
+                       HorizontalAlignment="Center"
+                       Foreground="#8a93a6" />
+            <ProgressBar Height="3" IsIndeterminate="True" />
+        </StackPanel>
+
+        <Grid x:Name="BrowserHost" Visibility="Collapsed" />
+
+        <Border x:Name="FailurePanel"
+                Visibility="Collapsed"
+                Margin="24"
+                Padding="22"
+                Background="#171b24"
+                BorderBrush="#2a3140"
+                BorderThickness="1"
+                CornerRadius="10">
+            <StackPanel>
+                <TextBlock x:Name="FailureTitle"
+                           Text="界面启动失败"
+                           FontSize="18"
+                           FontWeight="SemiBold"
+                           Foreground="#f85149" />
+                <TextBlock x:Name="FailureDetail"
+                           Margin="0,10,0,16"
+                           TextWrapping="Wrap"
+                           Foreground="#b6bece" />
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="复制错误" Padding="14,6" Click="OnCopyFailure" />
+                    <Button Content="打开日志目录" Margin="8,0,0,0" Padding="14,6" Click="OnOpenLogFolder" />
+                    <Button Content="关闭窗口" Margin="8,0,0,0" Padding="14,6" Click="OnCloseFailureWindow" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

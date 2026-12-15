@@ -1,0 +1,346 @@
+import { defineStore } from 'pinia'
+import { rpc } from '@/bridge/rpc'
+import { basename, dirname } from '@/utils/format'
+
+export type FileMode = 'code' | 'markdown' | 'image' | 'pdf' | 'audio' | 'video' | 'binary'
+
+export interface OpenFile {
+  id: string
+  path: string
+  name: string
+  kind: string
+  language: string
+  content: string
+  savedContent: string
+  encoding: string
+  eol: string
+  mtimeMs: number
+  readOnly: boolean
+  truncated: boolean
+  loading: boolean
+  saving: boolean
+  error?: string
+  mode: FileMode
+  previewMode: boolean
+  html: string
+  externalChanged: boolean
+  conflict: boolean
+}
+
+export interface WorkspaceFilesState {
+  openFiles: OpenFile[]
+  activeId: string
+  treeVersion: number
+  treeFullRefresh: boolean
+  dirtyDirs: string[]
+  gitVersion: number
+  restorePaths?: string[]
+  restoreActivePath?: string
+  restorePreviewFlags?: Record<string, boolean>
+  restored: boolean
+}
+
+export interface SaveOutcome {
+  ok: boolean
+  conflict: boolean
+  message: string
+}
+
+function emptyState(): WorkspaceFilesState {
+  return {
+    openFiles: [],
+    activeId: '',
+    treeVersion: 0,
+    treeFullRefresh: false,
+    dirtyDirs: [],
+    gitVersion: 0,
+    restored: true,
+  }
+}
+
+function newId(): string {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
+}
+
+function modeFromResult(kind: string, isBinary: boolean): FileMode {
+  if (kind === 'image') return 'image'
+  if (kind === 'pdf') return 'pdf'
+  if (kind === 'audio') return 'audio'
+  if (kind === 'video') return 'video'
+  if (isBinary || kind === 'binary') return 'binary'
+  if (kind === 'markdown') return 'markdown'
+  return 'code'
+}
+
+const markdownTimers = new Map<string, number>()
+
+export const useFilesStore = defineStore('files', {
+  state: () => ({
+    byWorkspace: {} as Record<string, WorkspaceFilesState>,
+    eventsBound: false,
+  }),
+  actions: {
+    bindEvents() {
+      if (this.eventsBound) return
+      this.eventsBound = true
+      rpc.on('files.changed', ({ workspaceId, dirs, full, git }) => {
+        const state = this.ensure(workspaceId)
+        state.treeVersion++
+        if (git) state.gitVersion++
+        if (full) {
+          state.treeFullRefresh = true
+          state.dirtyDirs = []
+        } else {
+          for (const dir of dirs) {
+            if (!state.dirtyDirs.includes(dir)) state.dirtyDirs.push(dir)
+          }
+        }
+        for (const file of state.openFiles) {
+          const parent = dirname(file.path)
+          if (full || dirs.includes(parent)) {
+            if (!file.loading) file.externalChanged = true
+          }
+        }
+      })
+    },
+
+    ensure(wsId: string): WorkspaceFilesState {
+      if (!this.byWorkspace[wsId]) this.byWorkspace[wsId] = emptyState()
+      return this.byWorkspace[wsId]
+    },
+
+    activeFile(wsId: string): OpenFile | undefined {
+      const state = this.byWorkspace[wsId]
+      if (!state) return undefined
+      return state.openFiles.find((f) => f.id === state.activeId)
+    },
+
+    isDirty(file: OpenFile): boolean {
+      return file.content !== file.savedContent
+    },
+
+    async openFile(wsId: string, path: string) {
+      const state = this.ensure(wsId)
+      const existing = state.openFiles.find((f) => f.path === path)
+      if (existing) {
+        state.activeId = existing.id
+        return
+      }
+      const file: OpenFile = {
+        id: newId(),
+        path,
+        name: basename(path),
+        kind: 'text',
+        language: 'plaintext',
+        content: '',
+        savedContent: '',
+        encoding: 'utf-8',
+        eol: 'lf',
+        mtimeMs: 0,
+        readOnly: false,
+        truncated: false,
+        loading: true,
+        saving: false,
+        mode: 'code',
+        previewMode: false,
+        html: '',
+        externalChanged: false,
+        conflict: false,
+      }
+      state.openFiles.push(file)
+      state.activeId = file.id
+      await this.loadFile(wsId, file.id)
+    },
+
+    async loadFile(wsId: string, fileId: string) {
+      const file = this.byWorkspace[wsId]?.openFiles.find((f) => f.id === fileId)
+      if (!file) return
+      file.loading = true
+      file.error = undefined
+      try {
+        const res = await rpc.invoke('files.read', { workspaceId: wsId, path: file.path })
+        file.kind = res.kind
+        file.language = res.language
+        file.mtimeMs = res.mtimeMs
+        file.truncated = res.truncated
+        file.mode = modeFromResult(res.kind, res.isBinary)
+        file.content = res.content ?? ''
+        file.savedContent = file.content
+        file.encoding = res.encoding ?? 'utf-8'
+        file.eol = res.eol ?? 'lf'
+        file.readOnly = res.isBinary || res.truncated || file.mode === 'binary'
+        file.externalChanged = false
+        file.conflict = false
+        file.html = ''
+        if (file.mode === 'markdown' && file.previewMode) {
+          await this.renderMarkdown(wsId, fileId)
+        }
+      } catch (error) {
+        file.error = error instanceof Error ? error.message : String(error)
+      } finally {
+        file.loading = false
+      }
+    },
+
+    async reloadFile(wsId: string, fileId: string) {
+      await this.loadFile(wsId, fileId)
+    },
+
+    setContent(wsId: string, fileId: string, content: string) {
+      const file = this.byWorkspace[wsId]?.openFiles.find((f) => f.id === fileId)
+      if (!file) return
+      file.content = content
+      if (file.mode === 'markdown' && file.previewMode) {
+        const key = `${wsId}:${fileId}`
+        const old = markdownTimers.get(key)
+        if (old) window.clearTimeout(old)
+        markdownTimers.set(
+          key,
+          window.setTimeout(() => {
+            markdownTimers.delete(key)
+            void this.renderMarkdown(wsId, fileId)
+          }, 300),
+        )
+      }
+    },
+
+    async renderMarkdown(wsId: string, fileId: string) {
+      const file = this.byWorkspace[wsId]?.openFiles.find((f) => f.id === fileId)
+      if (!file) return
+      try {
+        const res = await rpc.invoke('files.markdown', { markdown: file.content })
+        file.html = res.html
+      } catch (error) {
+        file.html = `<p class="md-error">${error instanceof Error ? error.message : String(error)}</p>`
+      }
+    },
+
+    async toggleMarkdownPreview(wsId: string, fileId: string) {
+      const file = this.byWorkspace[wsId]?.openFiles.find((f) => f.id === fileId)
+      if (!file) return
+      file.previewMode = !file.previewMode
+      if (file.previewMode) await this.renderMarkdown(wsId, fileId)
+    },
+
+    async saveFile(wsId: string, fileId: string, force = false): Promise<SaveOutcome> {
+      const file = this.byWorkspace[wsId]?.openFiles.find((f) => f.id === fileId)
+      if (!file) return { ok: false, conflict: false, message: '文件不存在' }
+      if (file.readOnly) return { ok: false, conflict: false, message: '该文件为只读预览' }
+      if (!this.isDirty(file) && !file.externalChanged) return { ok: true, conflict: false, message: '' }
+      file.saving = true
+      try {
+        const res = await rpc.invoke('files.write', {
+          workspaceId: wsId,
+          path: file.path,
+          content: file.content,
+          encoding: file.encoding,
+          eol: file.eol,
+          expectedMtimeMs: force ? undefined : file.mtimeMs,
+        })
+        if (res.ok) {
+          file.savedContent = file.content
+          file.mtimeMs = res.mtimeMs
+          file.conflict = false
+          file.externalChanged = false
+          return { ok: true, conflict: false, message: '' }
+        }
+        if (res.conflict) {
+          file.conflict = true
+          file.mtimeMs = res.mtimeMs
+          return { ok: false, conflict: true, message: res.message ?? '文件已被外部修改' }
+        }
+        return { ok: false, conflict: false, message: res.message ?? '保存失败' }
+      } catch (error) {
+        return { ok: false, conflict: false, message: error instanceof Error ? error.message : String(error) }
+      } finally {
+        file.saving = false
+      }
+    },
+
+    closeFile(wsId: string, fileId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const index = state.openFiles.findIndex((f) => f.id === fileId)
+      if (index < 0) return
+      state.openFiles.splice(index, 1)
+      if (state.activeId === fileId) {
+        const next = state.openFiles[index] ?? state.openFiles[index - 1]
+        state.activeId = next?.id ?? ''
+      }
+    },
+
+    setActiveFile(wsId: string, fileId: string) {
+      const state = this.byWorkspace[wsId]
+      if (state) state.activeId = fileId
+    },
+
+    /** 文件树刷新完成后清空脏目录记录（文件树组件调用）。 */
+    ackTreeDirty(wsId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      state.treeFullRefresh = false
+      state.dirtyDirs = []
+    },
+
+    serializeWorkspace(wsId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return undefined
+      // 尚未恢复打开文件的工作空间：原样保留待恢复列表，避免还没激活就丢会话
+      if (!state.restored && state.restorePaths) {
+        return {
+          openPaths: state.restorePaths,
+          activePath: state.restoreActivePath,
+          previewFlags: state.restorePreviewFlags ?? {},
+        }
+      }
+      const active = state.openFiles.find((f) => f.id === state.activeId)
+      const previewFlags: Record<string, boolean> = {}
+      for (const f of state.openFiles) {
+        if (f.previewMode) previewFlags[f.path] = true
+      }
+      return {
+        openPaths: state.openFiles.map((f) => f.path),
+        activePath: active?.path,
+        previewFlags,
+      }
+    },
+
+    restoreWorkspace(
+      wsId: string,
+      data?: { openPaths?: string[]; activePath?: string; previewFlags?: Record<string, boolean> },
+    ) {
+      const state = emptyState()
+      if (data && Array.isArray(data.openPaths) && data.openPaths.length > 0) {
+        state.restorePaths = data.openPaths
+        state.restoreActivePath = data.activePath
+        state.restorePreviewFlags = data.previewFlags ?? {}
+        state.restored = false
+      }
+      this.byWorkspace[wsId] = state
+    },
+
+    async restoreIfNeeded(wsId: string) {
+      const state = this.ensure(wsId)
+      if (state.restored) return
+      state.restored = true
+      const paths = state.restorePaths ?? []
+      const activePath = state.restoreActivePath
+      const previewFlags = state.restorePreviewFlags ?? {}
+      state.restorePaths = undefined
+      state.restoreActivePath = undefined
+      state.restorePreviewFlags = undefined
+      for (const path of paths) {
+        if (!state.openFiles.some((f) => f.path === path)) {
+          await this.openFile(wsId, path)
+          const file = state.openFiles.find((f) => f.path === path)
+          if (file && previewFlags[path] && file.mode === 'markdown') {
+            file.previewMode = true
+            await this.renderMarkdown(wsId, file.id)
+          }
+        }
+      }
+      const active = state.openFiles.find((f) => f.path === activePath)
+      if (active) state.activeId = active.id
+    },
+  },
+})

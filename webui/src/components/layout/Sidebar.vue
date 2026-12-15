@@ -1,0 +1,89 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useLayoutStore } from '@/stores/layout'
+import { useWorkspacesStore } from '@/stores/workspaces'
+import FileTree from '@/components/files/FileTree.vue'
+import GitPanel from '@/components/git/GitPanel.vue'
+
+const layout = useLayoutStore()
+const workspaces = useWorkspacesStore()
+
+const wsId = computed(() => workspaces.activeId)
+</script>
+
+<template>
+  <aside class="sidebar">
+    <div class="sidebar-tabs">
+      <button class="sidebar-tab" :class="{ active: layout.sidebarTab === 'files' }" @click="layout.sidebarTab = 'files'">
+        文件
+      </button>
+      <button class="sidebar-tab" :class="{ active: layout.sidebarTab === 'git' }" @click="layout.sidebarTab = 'git'">
+        Git
+      </button>
+    </div>
+    <div class="sidebar-body">
+      <template v-if="wsId">
+        <FileTree v-show="layout.sidebarTab === 'files'" :key="'ft-' + wsId" :workspace-id="wsId" />
+        <GitPanel v-if="layout.sidebarTab === 'git'" :key="'git-' + wsId" :workspace-id="wsId" />
+      </template>
+      <div v-else class="empty-hint">点击左侧 + 添加项目文件夹作为工作空间</div>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.sidebar {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-panel);
+}
+.sidebar-tabs {
+  display: flex;
+  height: 32px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+.sidebar-tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  position: relative;
+  letter-spacing: 0.3px;
+}
+.sidebar-tab:hover {
+  color: var(--text-dim);
+}
+.sidebar-tab.active {
+  color: var(--text);
+}
+.sidebar-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+}
+.sidebar-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-body > * {
+  flex: 1;
+  min-height: 0;
+}
+</style>
