@@ -10,7 +10,7 @@
 - `TermDeck.Core/`：服务层，可单测。模块按目录组织：`Workspaces`（工作空间）、`Terminal`（ConPTY：`Native/ConPtyNative` + `Services/ConPtySession` + `TerminalManager` + `ShellCatalog`）、`Files`（文件树 / 读写 / 监听 / 类型检测 / 编码 / Markdown）、`Git`（`GitCli` + 解析器 + `GitService`）、`Session`（前端 JSON 会话存取）、`Services/CoreServices`（静态服务定位器）
 - `TermDeck.Tests/`：xunit，只引用 Core；解析器、路径安全、编码、ConPTY（cmd 回显）都有测试
 - `webui/`：Vue 3 + Vite + TS + Pinia + Element Plus；终端 xterm.js、编辑器 Monaco（`src/utils/monaco.ts` 统一初始化 worker 与主题）
-- `scripts/`：`stop-app` / `publish` / `package-release` / `installer.nsi` / `verify-version` / `generate-icon.py`
+- `scripts/`：`stop-app` / `publish` / `package-release` / `upgrade` / `bump-version` / `installer.nsi` / `verify-version` / `generate-icon.py`
 
 ## 硬性约定
 

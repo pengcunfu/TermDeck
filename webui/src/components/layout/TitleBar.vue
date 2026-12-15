@@ -4,6 +4,7 @@ import { rpc } from '@/bridge/rpc'
 import { useAppStore } from '@/stores/app'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import { useLayoutStore } from '@/stores/layout'
+import BrandLogo from '@/components/common/BrandLogo.vue'
 
 const app = useAppStore()
 const workspaces = useWorkspacesStore()
@@ -35,7 +36,7 @@ function close() {
 <template>
   <header class="titlebar" @mousedown="onMouseDown" @dblclick="onDoubleClick">
     <div class="brand">
-      <span class="logo">T</span>
+      <BrandLogo :size="20" />
       <span class="app-name">燧岚终端台</span>
     </div>
     <div v-if="active" class="title-info">
@@ -91,18 +92,6 @@ function close() {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-}
-.logo {
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  background: linear-gradient(135deg, var(--accent), var(--purple));
-  color: var(--on-accent);
-  font-weight: 700;
-  font-size: 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 .app-name {
   font-weight: 600;

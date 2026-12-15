@@ -46,11 +46,12 @@ PS ?= $(if $(wildcard C:/Program$(sp)Files/PowerShell/7/pwsh.exe),pwsh,powershel
 CONFIG ?= Release
 ARGS   ?=
 UPGRADE_ARGS ?=
+BUMP_ARGS ?=
 
 # ============================================================
 .DEFAULT_GOAL := help
 
-.PHONY: help build run test publish package upgrade verify clean stop-app webui
+.PHONY: help build run test publish package upgrade bump-version verify clean stop-app webui
 
 help:
 	@echo "TermDeck - available commands"
@@ -62,13 +63,16 @@ help:
 	@echo "  make test         Run the xunit suite (TermDeck.Tests)"
 	@echo "  make publish      Single-file publish -> $(PUBLISH_DIR)/"
 	@echo "  make package      Portable zip + NSIS installer -> $(RELEASE_DIR)/"
-	@echo "  make upgrade      Publish, then stop/replace/restart production exe (Windows)"
+	@echo "  make upgrade      Bump patch version, publish, then stop/replace/restart production exe"
+	@echo "  make bump-version Bump version only (VERSION + csproj + CHANGELOG)"
 	@echo "  make verify       Check VERSION / TermDeck.csproj / CHANGELOG agree"
 	@echo "  make stop-app     Close a running host instance"
 	@echo "  make clean        Remove build output"
 	@echo ""
 	@echo "  upgrade target: $(UPGRADE_EXE)"
-	@echo "  make upgrade UPGRADE_ARGS=-DryRun    show what upgrade would do"
+	@echo "  make upgrade UPGRADE_ARGS=-DryRun    show what upgrade would do (version not bumped)"
+	@echo "  make upgrade BUMP_ARGS=\"-Part minor\"   choose version bump (default: patch)"
+	@echo "  make upgrade BUMP_ARGS=\"-Note \\\"...\\\"\"   custom changelog bullet"
 	@echo "  CONFIG overrides the build configuration (default: Release)"
 
 stop-app:
@@ -94,10 +98,17 @@ package: webui
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutputDir $(RELEASE_DIR) $(ARGS)
 	@echo "[ok] release -> $(RELEASE_DIR)"
 
-# Build a fresh single-file exe, then upgrade the production install in place:
+# Bump VERSION / csproj / CHANGELOG only.
+bump-version:
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/bump-version.ps1 $(BUMP_ARGS)
+
+# Bump the patch version (unless UPGRADE_ARGS contains -DryRun), publish, then
+# upgrade the production install in place:
 # stop current instance -> backup to <exe>.bak -> replace -> start.
 # Rolls back to the backup if the new exe fails to start.
-upgrade: publish
+upgrade:
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/bump-version.ps1 $(BUMP_ARGS) $(if $(findstring DryRun,$(UPGRADE_ARGS)),-DryRun,)
+	@$(MAKE) publish ARGS="$(ARGS)"
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/upgrade.ps1 -From "$(UPGRADE_FROM)" -To "$(UPGRADE_EXE)" $(UPGRADE_ARGS)
 
 verify:

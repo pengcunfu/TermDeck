@@ -61,7 +61,8 @@ make run       # Debug 构建并启动
 make test      # xunit 单元测试（含 ConPTY 集成测试）
 make publish   # 单文件发布 -> publish/win-x64/TermDeck.exe
 make package   # 便携 zip + NSIS 安装程序 -> publish/release/
-make upgrade   # 发布并原地升级生产安装（默认 D:/App/Tools/TermDeck/TermDeck.exe）
+make upgrade   # 递增补丁版本、发布并原地升级生产安装（默认 D:/App/Tools/TermDeck/TermDeck.exe）
+make bump-version # 仅递增版本号并同步 VERSION / csproj / CHANGELOG
 make verify    # 校验 VERSION / csproj / CHANGELOG 一致
 ```
 

@@ -13,6 +13,7 @@ import { applyDocumentTheme } from '@/utils/theme'
 import { applyMonacoTheme } from '@/utils/monaco'
 import { installWindowResize } from '@/utils/windowResize'
 import TitleBar from '@/components/layout/TitleBar.vue'
+import BrandLogo from '@/components/common/BrandLogo.vue'
 import WorkspaceRail from '@/components/layout/WorkspaceRail.vue'
 import Sidebar from '@/components/layout/Sidebar.vue'
 import StatusBar from '@/components/layout/StatusBar.vue'
@@ -218,7 +219,7 @@ onBeforeUnmount(() => {
           />
         </template>
         <div v-else class="welcome">
-          <div class="welcome-logo">T</div>
+          <BrandLogo :size="56" class="welcome-logo" />
           <div class="welcome-title">燧岚终端台</div>
           <div class="welcome-sub">多工作空间 · ConPTY 终端 · 文件预览编辑 · Git 集成</div>
           <button class="welcome-btn" @click="addWorkspace">添加项目文件夹</button>
@@ -288,16 +289,6 @@ onBeforeUnmount(() => {
   color: var(--text-dim);
 }
 .welcome-logo {
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  background: linear-gradient(135deg, var(--accent), var(--purple));
-  color: var(--on-accent);
-  font-weight: 700;
-  font-size: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   margin-bottom: 6px;
 }
 .welcome-title {
