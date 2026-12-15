@@ -239,6 +239,7 @@ async function spawn() {
       rows,
       command: claude?.command || props.leaf.command || undefined,
       title: props.leaf.title || undefined,
+      historyId: props.leaf.historyId,
     })
     if (disposed) {
       void rpc.invoke('terminal.close', { sessionId: info.sessionId }).catch(() => {})

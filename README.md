@@ -8,6 +8,7 @@ Windows 上的多终端 / 多工作空间管理工具：把多个项目的 ConPT
 
 - **工作空间**：把任意项目文件夹登记为工作空间（颜色头像、重命名、排序、移除不删文件），左侧竖条一键切换
 - **真实终端**：Windows ConPTY 驱动，支持 PowerShell 7 / Windows PowerShell / cmd / Git Bash，多标签、左右/上下分屏、拖拽调整比例
+- **独立命令历史**：每个终端窗格拥有自己的命令历史（PowerShell / Git Bash 落盘保存），上箭头取回本终端上一条命令，不与其他终端串用；重启应用后恢复原窗格仍可继续使用
 - **一键 Claude**：工具栏「Claude」按钮直接在工作空间根目录拉起 `claude`；每个工作空间可配置默认 shell 与启动命令
 - **Claude 会话续接**：不自行指定会话 id，由 hooks 上报 Claude 生成的真实 session id，应用重启 / 异常退出后自动用 `--resume <id>` 接回原会话（包括用户手动输入 `claude` 启动的会话）；旧会话无 id 时退化为 `--continue`
 - **Claude 状态提醒**：TermDeck 通过 Claude 用户设置中的 hooks 感知任意终端里的 Claude Code，窗格、标签与工作空间栏实时显示「运行中 / 需要确认 / 已完成」；窗口不在前台或终端不可见时，还会闪烁任务栏、播放提示音并弹出通知

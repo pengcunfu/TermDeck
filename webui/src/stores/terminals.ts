@@ -11,6 +11,8 @@ export type ClaudeState = 'running' | 'attention' | 'done'
 export interface PaneLeaf {
   type: 'leaf'
   id: string
+  /** 命令历史归属标识：窗格创建时生成，重启应用/重启终端后沿用。 */
+  historyId: string
   sessionId?: string
   shellId?: string
   command?: string
@@ -52,6 +54,7 @@ export interface WorkspaceTerminals {
 
 export interface SerializedLeaf {
   type: 'leaf'
+  historyId?: string
   shellId?: string
   command?: string
   title?: string
@@ -103,10 +106,12 @@ function makeLeaf(opts?: {
   title?: string
   claudeSessionId?: string
   restored?: boolean
+  historyId?: string
 }): PaneLeaf {
   return {
     type: 'leaf',
     id: newId(),
+    historyId: opts?.historyId ?? newId(),
     shellId: opts?.shellId,
     command: opts?.command,
     title: opts?.title,
@@ -141,6 +146,7 @@ function serializeNode(node: PaneNode): SerializedNode {
   if (node.type === 'leaf') {
     return {
       type: 'leaf',
+      historyId: node.historyId,
       shellId: node.shellId,
       command: node.command,
       title: node.title,
@@ -168,6 +174,7 @@ function deserializeNode(node: SerializedNode): PaneNode {
       title: node.title,
       claudeSessionId: command ? node.claudeSessionId : undefined,
       restored: true,
+      historyId: typeof node.historyId === 'string' && node.historyId ? node.historyId : undefined,
     })
   }
   return {

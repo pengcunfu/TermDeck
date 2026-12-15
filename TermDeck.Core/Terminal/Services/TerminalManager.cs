@@ -14,7 +14,13 @@ public sealed class TerminalManager : IDisposable
 
     private readonly Dictionary<string, Entry> _sessions = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private readonly string? _historyRootDirectory;
     private bool _disposed;
+
+    public TerminalManager(string? historyRootDirectory = null)
+    {
+        _historyRootDirectory = historyRootDirectory;
+    }
 
     /// <summary>某会话有新输出（后台线程回调）。</summary>
     public event Action<string, byte[]>? DataReceived;
@@ -41,11 +47,15 @@ public sealed class TerminalManager : IDisposable
         short cols,
         short rows,
         string? command = null,
-        string? title = null)
+        string? title = null,
+        string? historyId = null)
     {
         ShellDefinition shell = ShellCatalog.Resolve(shellId);
         string sessionId = Guid.NewGuid().ToString("N");
         string? normalizedCommand = string.IsNullOrWhiteSpace(command) ? null : command.Trim();
+        // 每个终端（窗格）拥有独立的历史文件；未指定时退化为会话级隔离
+        string historyKey = string.IsNullOrWhiteSpace(historyId) ? sessionId : historyId.Trim();
+        string? historyFile = TerminalHistory.PrepareFile(shell, historyKey, _historyRootDirectory);
 
         ConPtySession? session = null;
         session = ConPtySession.Start(
@@ -55,7 +65,8 @@ public sealed class TerminalManager : IDisposable
             cols,
             rows,
             data => DataReceived?.Invoke(sessionId, data),
-            code => OnSessionExited(sessionId, code));
+            code => OnSessionExited(sessionId, code),
+            historyFile);
 
         var info = new TerminalSessionInfo
         {

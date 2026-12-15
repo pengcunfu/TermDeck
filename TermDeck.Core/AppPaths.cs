@@ -32,11 +32,14 @@ public static class AppPaths
 
     public static string LogDirectory => Path.Combine(LocalDataDirectory, "logs");
 
+    public static string TerminalHistoryDirectory => Path.Combine(LocalDataDirectory, "terminal-history");
+
     public static void EnsureDirectories()
     {
         Directory.CreateDirectory(UserDataDirectory);
         Directory.CreateDirectory(LocalDataDirectory);
         Directory.CreateDirectory(IconsDirectory);
         Directory.CreateDirectory(LogDirectory);
+        Directory.CreateDirectory(TerminalHistoryDirectory);
     }
 }

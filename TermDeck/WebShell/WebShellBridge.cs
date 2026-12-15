@@ -396,7 +396,8 @@ internal sealed class WebShellBridge : IDisposable
                 short rows = (short)Math.Clamp(GetInt(parameters, "rows", 24), 1, 300);
                 string? command = GetString(parameters, "command");
                 string? title = GetString(parameters, "title");
-                return CoreServices.Terminals.Create(workspace.Id, workspace.Path, shellId, cols, rows, command, title);
+                string? historyId = GetString(parameters, "historyId");
+                return CoreServices.Terminals.Create(workspace.Id, workspace.Path, shellId, cols, rows, command, title, historyId);
             }
 
             case "terminal.write":

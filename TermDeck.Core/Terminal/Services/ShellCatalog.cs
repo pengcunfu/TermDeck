@@ -58,9 +58,12 @@ public static class ShellCatalog
             {
                 string? found = FirstExisting(
                     Path.Combine(root, "bin", "bash.exe"),
-                    Path.Combine(root, "usr", "bin", "bash.exe"));
+                    Path.Combine(root, "usr", "bin", "bash.exe"),
+                    // PATH 中 git.exe 位于 ...\Git\mingw64\bin 时，往上退一级找 Git 根目录
+                    Path.Combine(root, "..", "bin", "bash.exe"),
+                    Path.Combine(root, "..", "usr", "bin", "bash.exe"));
                 if (found is not null)
-                    return found;
+                    return Path.GetFullPath(found);
             }
         }
         return FirstExisting(

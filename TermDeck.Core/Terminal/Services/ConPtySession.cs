@@ -114,7 +114,8 @@ internal sealed class ConPtySession : IDisposable
         short cols,
         short rows,
         Action<byte[]> onData,
-        Action<int> onExit)
+        Action<int> onExit,
+        string? historyFile = null)
     {
         if (!Directory.Exists(workingDirectory))
             throw new InvalidOperationException("工作目录不存在：" + workingDirectory);
@@ -183,12 +184,14 @@ internal sealed class ConPtySession : IDisposable
             };
             if (shell.UnixLike)
                 overrides["CHERE_INVOKING"] = "1";
+            TerminalHistory.ApplyEnvironment(overrides, shell, historyFile);
             envBlock = ConPtyNative.BuildEnvironmentBlock(overrides);
 
             var commandLine = new StringBuilder();
             commandLine.Append('"').Append(shell.Executable).Append('"');
-            if (!string.IsNullOrWhiteSpace(shell.Arguments))
-                commandLine.Append(' ').Append(shell.Arguments);
+            string shellArguments = TerminalHistory.BuildArguments(shell, historyFile);
+            if (!string.IsNullOrWhiteSpace(shellArguments))
+                commandLine.Append(' ').Append(shellArguments);
 
             // STARTF_USESTDHANDLES + 空句柄是必须的：否则子进程不会正确挂到伪控制台上
             var startup = new ConPtyNative.STARTUPINFOEX();

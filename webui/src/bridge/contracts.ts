@@ -214,6 +214,8 @@ export interface Api {
       rows: number
       command?: string
       title?: string
+      /** 终端窗格的历史标识：同一窗格重启后复用，保证命令历史独立且可延续 */
+      historyId?: string
     }
     result: TerminalSessionInfo
   }
