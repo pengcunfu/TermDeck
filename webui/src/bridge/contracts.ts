@@ -270,10 +270,11 @@ export interface Api {
   'git.deleteUntracked': { params: { repoRoot: string; paths: string[] }; result: GitOperationResult }
   'git.commit': { params: { repoRoot: string; message: string }; result: GitOperationResult }
   'git.fetch': { params: { repoRoot: string }; result: GitOperationResult }
+  'git.push': { params: { repoRoot: string }; result: GitOperationResult }
   'git.branches': { params: { repoRoot: string }; result: { branches: GitBranch[] } }
   'git.checkout': { params: { repoRoot: string; name: string }; result: GitOperationResult }
   'git.createBranch': { params: { repoRoot: string; name: string }; result: GitOperationResult }
-  'git.log': { params: { repoRoot: string; limit?: number }; result: { commits: GitCommit[] } }
+  'git.log': { params: { repoRoot: string; limit?: number }; result: { commits: GitCommit[]; unpushed: string[] } }
   'git.commitDetail': { params: { repoRoot: string; sha: string }; result: GitCommitDetail }
   'git.commitFileDiff': {
     params: { repoRoot: string; sha: string; path: string; origPath?: string; status: string }

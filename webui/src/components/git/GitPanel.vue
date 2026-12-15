@@ -82,6 +82,23 @@ function refresh() {
   void git.refresh(props.workspaceId)
 }
 
+const pushing = computed(() => state.value?.pushing ?? false)
+const canPush = computed(() => {
+  const s = status.value
+  return !!s?.isRepo && !s.detached && s.hasHead && (s.ahead > 0 || !s.upstream)
+})
+const unpushedSet = computed(() => new Set(state.value?.unpushed ?? []))
+function isUnpushed(sha: string): boolean {
+  return unpushedSet.value.has(sha)
+}
+
+async function pushNow() {
+  if (pushing.value) return
+  const result = await git.push(props.workspaceId)
+  if (result.ok) ElMessage.success('推送成功')
+  else ElMessage.error(result.message || '推送失败')
+}
+
 async function fetchRemote() {
   if (fetching.value) return
   fetching.value = true
@@ -304,6 +321,15 @@ onBeforeUnmount(() => {
         <span class="push-dot"></span>
         <span class="push-text ellipsis">{{ pushStatus.label }}</span>
         <button
+          v-if="canPush"
+          class="link-btn push-go"
+          :disabled="pushing"
+          :title="status.upstream ? `推送到 ${status.upstream}` : '推送并建立上游分支'"
+          @click="pushNow"
+        >
+          {{ pushing ? '推送中…' : '推送' }}
+        </button>
+        <button
           class="link-btn push-fetch"
           :disabled="fetching"
           title="从远端获取最新分支状态（git fetch --prune）"
@@ -402,8 +428,17 @@ onBeforeUnmount(() => {
         <template v-else>
           <div v-if="state?.logLoading" class="empty-hint">正在加载提交历史…</div>
           <div v-else-if="(state?.log ?? []).length === 0" class="empty-hint">暂无提交记录</div>
-          <div v-for="commit in state?.log ?? []" :key="commit.sha" class="log-row" @click="openCommit(commit.sha)">
-            <div class="log-subject ellipsis" :title="commit.subject">{{ commit.subject }}</div>
+          <div
+            v-for="commit in state?.log ?? []"
+            :key="commit.sha"
+            class="log-row"
+            :class="{ unpushed: isUnpushed(commit.sha) }"
+            @click="openCommit(commit.sha)"
+          >
+            <div class="log-subject" :title="commit.subject">
+              <span class="subject-text ellipsis">{{ commit.subject }}</span>
+              <span v-if="isUnpushed(commit.sha)" class="log-unpushed" title="尚未推送到远端">↑</span>
+            </div>
             <div class="log-meta">
               <span class="log-sha">{{ commit.sha.slice(0, 7) }}</span>
               <span class="ellipsis">{{ commit.author }}</span>
@@ -767,10 +802,41 @@ onBeforeUnmount(() => {
 .log-row:hover {
   background: var(--bg-hover);
 }
+.log-row.unpushed {
+  background: var(--warn-bg);
+}
+.log-row.unpushed:hover {
+  background: var(--warn-bg);
+  filter: brightness(1.15);
+}
 .log-subject {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 2px;
+}
+.subject-text {
+  flex: 1;
+  min-width: 0;
   color: var(--text);
   font-size: 12.5px;
-  margin-bottom: 2px;
+}
+.log-unpushed {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--yellow);
+  color: var(--bg-sidebar);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+.push-go {
+  flex-shrink: 0;
 }
 .log-meta {
   display: flex;

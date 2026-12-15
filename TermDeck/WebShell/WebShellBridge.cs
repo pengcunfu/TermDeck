@@ -583,6 +583,12 @@ internal sealed class WebShellBridge : IDisposable
                 return await CoreServices.Git.FetchAsync(repoRoot).ConfigureAwait(true);
             }
 
+            case "git.push":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.PushAsync(repoRoot).ConfigureAwait(true);
+            }
+
             case "git.branches":
             {
                 string repoRoot = RequireRepoRoot(parameters);
@@ -604,7 +610,9 @@ internal sealed class WebShellBridge : IDisposable
             case "git.log":
             {
                 string repoRoot = RequireRepoRoot(parameters);
-                return new { commits = await CoreServices.Git.GetLogAsync(repoRoot, GetInt(parameters, "limit", 100)).ConfigureAwait(true) };
+                List<GitCommit> commits = await CoreServices.Git.GetLogAsync(repoRoot, GetInt(parameters, "limit", 100)).ConfigureAwait(true);
+                List<string> unpushed = await CoreServices.Git.GetUnpushedShasAsync(repoRoot).ConfigureAwait(true);
+                return new { commits, unpushed };
             }
 
             case "git.commitDetail":

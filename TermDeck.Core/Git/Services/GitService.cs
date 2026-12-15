@@ -182,6 +182,32 @@ public sealed class GitService
         return ToResult(result);
     }
 
+    public async Task<GitOperationResult> PushAsync(string repoRoot)
+    {
+        // 无上游分支时用 -u origin HEAD 一并建立关联；有上游则普通推送
+        GitCliResult upstream = await GitCli.RunAsync(
+            repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], timeoutMs: 8000);
+        string[] args = upstream.Success ? ["push"] : ["push", "-u", "origin", "HEAD"];
+        GitCliResult result = await GitCli.RunAsync(repoRoot, args, timeoutMs: 120000);
+        if (result.TimedOut)
+            return new GitOperationResult { Ok = false, Message = "git push 超时" };
+        return ToResult(result);
+    }
+
+    /// <summary>返回当前分支尚未推送到上游的提交 SHA；无上游分支时全部本地提交都视为未推送。</summary>
+    public async Task<List<string>> GetUnpushedShasAsync(string repoRoot)
+    {
+        GitCliResult result = await GitCli.RunAsync(
+            repoRoot, ["log", "--format=%H", "@{u}..HEAD"], timeoutMs: 15000);
+        if (!result.Success)
+            result = await GitCli.RunAsync(repoRoot, ["log", "--format=%H"], timeoutMs: 15000);
+        if (!result.Success)
+            return [];
+        return result.StdOut
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+    }
+
     public async Task<List<GitBranch>> GetBranchesAsync(string repoRoot)
     {
         GitCliResult result = await GitCli.RunAsync(

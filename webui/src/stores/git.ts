@@ -21,6 +21,9 @@ export interface WorkspaceGitState {
   log: GitCommit[]
   logLoading: boolean
   logLoaded: boolean
+  /** 当前分支尚未推送到上游的提交 SHA 集合 */
+  unpushed: string[]
+  pushing: boolean
   commitDetail: GitCommitDetail | null
   commitDetailLoading: boolean
   panelTab: 'changes' | 'history'
@@ -37,6 +40,8 @@ function emptyGit(): WorkspaceGitState {
     log: [],
     logLoading: false,
     logLoaded: false,
+    unpushed: [],
+    pushing: false,
     commitDetail: null,
     commitDetailLoading: false,
     panelTab: 'changes',
@@ -67,6 +72,7 @@ export const useGitStore = defineStore('git', {
           state.branches = []
           state.branchesLoaded = false
           state.log = []
+          state.unpushed = []
           state.logLoaded = false
         }
       } catch (error) {
@@ -150,6 +156,21 @@ export const useGitStore = defineStore('git', {
       return result
     },
 
+    async push(wsId: string): Promise<GitOperationResult> {
+      const state = this.ensure(wsId)
+      state.pushing = true
+      try {
+        const result = await rpc.invoke('git.push', { repoRoot: this.repoRoot(wsId) })
+        if (result.ok) {
+          await this.refresh(wsId, true)
+          await this.loadLog(wsId)
+        }
+        return result
+      } finally {
+        state.pushing = false
+      }
+    },
+
     async loadLog(wsId: string) {
       const state = this.ensure(wsId)
       if (!state.status?.isRepo) return
@@ -157,6 +178,7 @@ export const useGitStore = defineStore('git', {
       try {
         const res = await rpc.invoke('git.log', { repoRoot: this.repoRoot(wsId), limit: 100 })
         state.log = res.commits
+        state.unpushed = res.unpushed ?? []
         state.logLoaded = true
       } catch {
         state.log = []

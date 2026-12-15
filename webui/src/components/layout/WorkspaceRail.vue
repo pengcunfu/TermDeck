@@ -1012,6 +1012,10 @@ onBeforeUnmount(() => {
   gap: 2px;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-width: none;
+}
+.rail.list .rail-list::-webkit-scrollbar {
+  display: none;
 }
 .rail.list .ws-item {
   width: 100%;
