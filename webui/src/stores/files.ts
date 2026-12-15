@@ -63,6 +63,13 @@ export interface SaveOutcome {
   message: string
 }
 
+export interface FileClipboard {
+  workspaceId: string
+  path: string
+  name: string
+  isDir: boolean
+}
+
 function emptyState(): WorkspaceFilesState {
   return {
     openFiles: [],
@@ -96,6 +103,7 @@ const markdownTimers = new Map<string, number>()
 export const useFilesStore = defineStore('files', {
   state: () => ({
     byWorkspace: {} as Record<string, WorkspaceFilesState>,
+    clipboard: null as FileClipboard | null,
     eventsBound: false,
   }),
   actions: {
@@ -331,6 +339,54 @@ export const useFilesStore = defineStore('files', {
     setActiveDiff(wsId: string, diffId: string) {
       const state = this.byWorkspace[wsId]
       if (state) state.activeDiffId = diffId
+    },
+
+    moveFileTab(wsId: string, fileId: string, toIndex: number) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const from = state.openFiles.findIndex((f) => f.id === fileId)
+      if (from < 0) return
+      const [item] = state.openFiles.splice(from, 1)
+      const target = Math.max(0, Math.min(state.openFiles.length, toIndex))
+      state.openFiles.splice(target, 0, item)
+    },
+
+    moveDiffTab(wsId: string, diffId: string, toIndex: number) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const from = state.diffTabs.findIndex((d) => d.id === diffId)
+      if (from < 0) return
+      const [item] = state.diffTabs.splice(from, 1)
+      const target = Math.max(0, Math.min(state.diffTabs.length, toIndex))
+      state.diffTabs.splice(target, 0, item)
+    },
+
+    /** 文件或文件夹重命名后同步已打开标签的路径。 */
+    handlePathRenamed(wsId: string, oldPath: string, newPath: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const matches = (p: string) => p === oldPath || p.startsWith(oldPath + '/')
+      const remap = (p: string) => newPath + p.slice(oldPath.length)
+      for (const file of state.openFiles) {
+        if (matches(file.path)) {
+          file.path = remap(file.path)
+          file.name = basename(file.path)
+        }
+      }
+      for (const diff of state.diffTabs) {
+        if (matches(diff.path)) diff.path = remap(diff.path)
+      }
+    },
+
+    /** 文件或文件夹删除后关闭对应的编辑器标签。 */
+    handlePathDeleted(wsId: string, targetPath: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const matches = (p: string) => p === targetPath || p.startsWith(targetPath + '/')
+      const fileIds = state.openFiles.filter((f) => matches(f.path)).map((f) => f.id)
+      for (const id of fileIds) this.closeFile(wsId, id)
+      const diffIds = state.diffTabs.filter((d) => matches(d.path)).map((d) => d.id)
+      for (const id of diffIds) this.closeDiffTab(wsId, id)
     },
 
     closeDiffTab(wsId: string, diffId: string) {

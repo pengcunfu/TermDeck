@@ -108,6 +108,186 @@ public sealed class WorkspaceFileService
         return listing;
     }
 
+    public string CreateFile(string root, string relativePath)
+    {
+        string rel = NormalizeRelative(relativePath, "文件名不能为空");
+        string full = ResolvePath(root, rel);
+        if (File.Exists(full) || Directory.Exists(full))
+            throw new InvalidOperationException("同名文件或文件夹已存在");
+        string? parent = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(parent))
+            Directory.CreateDirectory(parent);
+        File.WriteAllBytes(full, []);
+        return ToRelative(root, full);
+    }
+
+    public string CreateDirectory(string root, string relativePath)
+    {
+        string rel = NormalizeRelative(relativePath, "文件夹名不能为空");
+        string full = ResolvePath(root, rel);
+        if (File.Exists(full) || Directory.Exists(full))
+            throw new InvalidOperationException("同名文件或文件夹已存在");
+        Directory.CreateDirectory(full);
+        return ToRelative(root, full);
+    }
+
+    public string Rename(string root, string relativePath, string newName)
+    {
+        string full = ResolvePath(root, relativePath);
+        if (IsRoot(root, full))
+            throw new InvalidOperationException("不能重命名工作空间根目录");
+        string name = (newName ?? "").Trim();
+        ValidateName(name);
+
+        bool isDir = Directory.Exists(full);
+        bool isFile = File.Exists(full);
+        if (!isDir && !isFile)
+            throw new FileNotFoundException("文件或文件夹不存在", relativePath);
+
+        string parent = Path.GetDirectoryName(full)
+            ?? throw new InvalidOperationException("无法重命名");
+        string newFull = Path.Combine(parent, name);
+        if (string.Equals(full, newFull, StringComparison.Ordinal))
+            return ToRelative(root, full);
+        // 仅大小写不同的重命名在 Windows 上目标路径“已存在”，需要放行
+        bool caseOnly = string.Equals(full, newFull, StringComparison.OrdinalIgnoreCase);
+        if (!caseOnly && (File.Exists(newFull) || Directory.Exists(newFull)))
+            throw new InvalidOperationException("目标名称已存在");
+
+        if (isDir)
+            Directory.Move(full, newFull);
+        else
+            File.Move(full, newFull);
+        return ToRelative(root, newFull);
+    }
+
+    public void Delete(string root, string relativePath)
+    {
+        string full = ResolvePath(root, relativePath);
+        if (IsRoot(root, full))
+            throw new InvalidOperationException("不能删除工作空间根目录");
+        if (File.Exists(full))
+        {
+            ClearReadOnly(full);
+            File.Delete(full);
+            return;
+        }
+        if (Directory.Exists(full))
+        {
+            ClearReadOnlyRecursive(full);
+            Directory.Delete(full, recursive: true);
+            return;
+        }
+        throw new FileNotFoundException("文件或文件夹不存在", relativePath);
+    }
+
+    public string Copy(string root, string sourceRelativePath, string destRelativePath)
+    {
+        string src = ResolvePath(root, sourceRelativePath);
+        if (IsRoot(root, src))
+            throw new InvalidOperationException("不能复制工作空间根目录");
+        string dst = ResolvePath(root, destRelativePath);
+        if (IsRoot(root, dst))
+            throw new InvalidOperationException("目标路径不能是工作空间根目录");
+        if (string.Equals(src, dst, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("源路径与目标路径相同");
+
+        if (File.Exists(src))
+        {
+            if (File.Exists(dst) || Directory.Exists(dst))
+                throw new InvalidOperationException("目标位置已存在同名文件或文件夹");
+            string? parent = Path.GetDirectoryName(dst);
+            if (!string.IsNullOrEmpty(parent))
+                Directory.CreateDirectory(parent);
+            File.Copy(src, dst);
+            return ToRelative(root, dst);
+        }
+        if (Directory.Exists(src))
+        {
+            if (File.Exists(dst) || Directory.Exists(dst))
+                throw new InvalidOperationException("目标位置已存在同名文件或文件夹");
+            if (dst.StartsWith(src + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("不能复制到自身或其子目录");
+            CopyDirectory(src, dst);
+            return ToRelative(root, dst);
+        }
+        throw new FileNotFoundException("源文件或文件夹不存在", sourceRelativePath);
+    }
+
+    private static string NormalizeRelative(string relativePath, string emptyMessage)
+    {
+        string rel = (relativePath ?? "").Replace('\\', '/');
+        if (rel.Length == 0 || rel.EndsWith('/'))
+            throw new InvalidOperationException(emptyMessage);
+        int slash = rel.LastIndexOf('/');
+        string name = slash >= 0 ? rel[(slash + 1)..] : rel;
+        ValidateName(name);
+        return rel;
+    }
+
+    private static void ValidateName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new InvalidOperationException("名称不能为空");
+        if (name is "." or "..")
+            throw new InvalidOperationException("名称不合法");
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new InvalidOperationException("名称包含非法字符");
+        if (name.EndsWith('.') || name.EndsWith(' '))
+            throw new InvalidOperationException("名称不能以空格或点结尾");
+    }
+
+    private static bool IsRoot(string root, string full)
+    {
+        string rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string fullTrimmed = Path.GetFullPath(full).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return string.Equals(rootFull, fullTrimmed, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void ClearReadOnly(string path)
+    {
+        try
+        {
+            FileAttributes attrs = File.GetAttributes(path);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+        }
+        catch
+        {
+            // 无法修改属性时交给后续删除抛错
+        }
+    }
+
+    private static void ClearReadOnlyRecursive(string dir)
+    {
+        ClearReadOnly(dir);
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(dir))
+                ClearReadOnly(file);
+            foreach (string sub in Directory.EnumerateDirectories(dir))
+            {
+                FileAttributes attrs = File.GetAttributes(sub);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                ClearReadOnlyRecursive(sub);
+            }
+        }
+        catch
+        {
+            // 忽略单个条目的属性错误
+        }
+    }
+
+    private static void CopyDirectory(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (string file in Directory.EnumerateFiles(src))
+            File.Copy(file, Path.Combine(dst, Path.GetFileName(file)));
+        foreach (string dir in Directory.EnumerateDirectories(src))
+            CopyDirectory(dir, Path.Combine(dst, Path.GetFileName(dir)));
+    }
+
     public FileReadResult Read(string root, string relativePath)
     {
         string full = ResolvePath(root, relativePath);

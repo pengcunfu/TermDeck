@@ -194,6 +194,17 @@ export interface Api {
     result: FileWriteResult
   }
   'files.markdown': { params: { markdown: string }; result: { html: string } }
+  'files.createFile': { params: { workspaceId: string; path: string }; result: { path: string } }
+  'files.createDir': { params: { workspaceId: string; path: string }; result: { path: string } }
+  'files.rename': {
+    params: { workspaceId: string; path: string; newName: string }
+    result: { path: string }
+  }
+  'files.delete': { params: { workspaceId: string; path: string }; result: { ok: boolean } }
+  'files.copy': {
+    params: { workspaceId: string; sourcePath: string; destPath: string }
+    result: { path: string }
+  }
   'files.openExternal': {
     params: { workspaceId: string; path: string; mode: 'default' | 'vscode' | 'reveal' }
     result: { ok: boolean }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { useWorkspacesStore } from '@/stores/workspaces'
@@ -8,10 +8,13 @@ import { useLayoutStore } from '@/stores/layout'
 import { fileUrl, formatBytes } from '@/utils/format'
 import CodeEditor from './CodeEditor.vue'
 import DiffView from './DiffView.vue'
+import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 
 const workspaces = useWorkspacesStore()
 const files = useFilesStore()
 const layout = useLayoutStore()
+
+type EditorTabRef = { kind: 'file'; file: OpenFile } | { kind: 'diff'; diff: DiffTab }
 
 const wsId = computed(() => workspaces.activeId)
 const state = computed(() => files.byWorkspace[wsId.value])
@@ -19,17 +22,150 @@ const openFiles = computed(() => state.value?.openFiles ?? [])
 const activeFile = computed(() => openFiles.value.find((f) => f.id === state.value?.activeId))
 const diffTabs = computed(() => state.value?.diffTabs ?? [])
 const activeDiff = computed(() => diffTabs.value.find((d) => d.id === state.value?.activeDiffId))
+const allTabs = computed<EditorTabRef[]>(() => [
+  ...openFiles.value.map((file): EditorTabRef => ({ kind: 'file', file })),
+  ...diffTabs.value.map((diff): EditorTabRef => ({ kind: 'diff', diff })),
+])
+
+const tabMenu = ref<{ x: number; y: number; tab: EditorTabRef } | null>(null)
+const dragTab = ref<{ kind: 'file' | 'diff'; id: string } | null>(null)
+const dropHint = ref<{ kind: 'file' | 'diff'; id: string; side: 'before' | 'after' } | null>(null)
+
+function tabKey(tab: EditorTabRef): string {
+  return tab.kind === 'file' ? `f:${tab.file.id}` : `d:${tab.diff.id}`
+}
 
 function toggleDiffSideBySide(diff: DiffTab) {
   diff.sideBySide = !diff.sideBySide
 }
 
 function closeDiffTab(diff: DiffTab) {
-  files.closeDiffTab(wsId.value, diff.id)
+  void requestCloseTabs([{ kind: 'diff', diff }], '关闭标签')
 }
 
 function isDirty(file: OpenFile) {
   return files.isDirty(file)
+}
+
+async function requestCloseTabs(targets: EditorTabRef[], title = '关闭标签') {
+  if (targets.length === 0) return
+  const dirtyCount = targets.filter((t) => t.kind === 'file' && isDirty(t.file)).length
+  if (dirtyCount > 0) {
+    const message =
+      targets.length === 1 && targets[0].kind === 'file'
+        ? `「${targets[0].file.name}」有未保存的修改，仍要关闭吗？`
+        : `有 ${dirtyCount} 个文件存在未保存的修改，仍要关闭吗？`
+    try {
+      await ElMessageBox.confirm(message, title, {
+        confirmButtonText: '放弃修改并关闭',
+        cancelButtonText: '取消',
+        type: 'warning',
+      })
+    } catch {
+      return
+    }
+  }
+  for (const target of targets) {
+    if (target.kind === 'file') files.closeFile(wsId.value, target.file.id)
+    else files.closeDiffTab(wsId.value, target.diff.id)
+  }
+}
+
+function openTabMenu(event: MouseEvent, tab: EditorTabRef) {
+  tabMenu.value = { x: event.clientX, y: event.clientY, tab }
+}
+
+function closeTabMenu() {
+  tabMenu.value = null
+}
+
+const tabMenuItems = computed<ContextMenuItem[]>(() => {
+  const current = tabMenu.value
+  if (!current) return []
+  const list = allTabs.value
+  const key = tabKey(current.tab)
+  const index = list.findIndex((t) => tabKey(t) === key)
+  const items: ContextMenuItem[] = [
+    { label: '关闭标签', action: () => void requestCloseTabs([current.tab]) },
+    {
+      label: '关闭其他标签',
+      disabled: list.length <= 1,
+      action: () => void requestCloseTabs(list.filter((t) => tabKey(t) !== key)),
+    },
+    {
+      label: '关闭右侧标签',
+      disabled: index >= list.length - 1,
+      action: () => void requestCloseTabs(list.slice(index + 1)),
+    },
+    {
+      label: '关闭左侧标签',
+      disabled: index <= 0,
+      action: () => void requestCloseTabs(list.slice(0, index)),
+    },
+    { label: '关闭所有标签', action: () => void requestCloseTabs(list) },
+  ]
+  if (current.tab.kind === 'file') {
+    const file = current.tab.file
+    items.push(
+      { separator: true },
+      { label: '复制完整路径', action: () => void copyPath(file) },
+      { label: '在资源管理器中显示', action: () => openExternal(file, 'reveal') },
+      { label: '用 VS Code 打开', action: () => openExternal(file, 'vscode') },
+    )
+  }
+  return items
+})
+
+function onTabDragStart(event: DragEvent, tab: EditorTabRef) {
+  dragTab.value = { kind: tab.kind, id: tab.kind === 'file' ? tab.file.id : tab.diff.id }
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', tab.kind === 'file' ? tab.file.name : tab.diff.title)
+  }
+}
+
+function onTabDragOver(event: DragEvent, tab: EditorTabRef) {
+  const dragging = dragTab.value
+  if (!dragging || dragging.kind !== tab.kind) return
+  const id = tab.kind === 'file' ? tab.file.id : tab.diff.id
+  if (dragging.id === id) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const side = event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+  if (!dropHint.value || dropHint.value.id !== id || dropHint.value.side !== side) {
+    dropHint.value = { kind: tab.kind, id, side }
+  }
+}
+
+function onTabDrop(event: DragEvent, tab: EditorTabRef) {
+  const dragging = dragTab.value
+  const hint = dropHint.value
+  dragTab.value = null
+  dropHint.value = null
+  if (!dragging || dragging.kind !== tab.kind) return
+  event.preventDefault()
+  const id = tab.kind === 'file' ? tab.file.id : tab.diff.id
+  if (dragging.id === id) return
+  const list = tab.kind === 'file' ? openFiles.value : diffTabs.value
+  const srcIndex = list.findIndex((item) => item.id === dragging.id)
+  const targetIndex = list.findIndex((item) => item.id === id)
+  if (srcIndex < 0 || targetIndex < 0) return
+  let finalIndex = hint?.side === 'after' ? targetIndex + 1 : targetIndex
+  if (srcIndex < finalIndex) finalIndex--
+  if (finalIndex === srcIndex) return
+  if (tab.kind === 'file') files.moveFileTab(wsId.value, dragging.id, finalIndex)
+  else files.moveDiffTab(wsId.value, dragging.id, finalIndex)
+}
+
+function onTabDragEnd() {
+  dragTab.value = null
+  dropHint.value = null
+}
+
+function tabDropClass(kind: 'file' | 'diff', id: string): string {
+  const hint = dropHint.value
+  return hint && hint.kind === kind && hint.id === id ? `drop-${hint.side}` : ''
 }
 
 function onContentChange(file: OpenFile, value: string) {
@@ -64,19 +200,8 @@ async function save() {
   ElMessage.error(outcome.message || '保存失败')
 }
 
-async function closeFile(file: OpenFile) {
-  if (isDirty(file)) {
-    try {
-      await ElMessageBox.confirm(`「${file.name}」有未保存的修改，仍要关闭吗？`, '关闭文件', {
-        confirmButtonText: '放弃修改并关闭',
-        cancelButtonText: '取消',
-        type: 'warning',
-      })
-    } catch {
-      return
-    }
-  }
-  files.closeFile(wsId.value, file.id)
+function closeFile(file: OpenFile) {
+  void requestCloseTabs([{ kind: 'file', file }], '关闭文件')
 }
 
 function reload(file: OpenFile) {
@@ -124,10 +249,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
         v-for="file in openFiles"
         :key="file.id"
         class="file-tab"
-        :class="{ active: !activeDiff && file.id === activeFile?.id }"
+        :class="[
+          { active: !activeDiff && file.id === activeFile?.id, dragging: dragTab?.kind === 'file' && dragTab?.id === file.id },
+          tabDropClass('file', file.id),
+        ]"
         :title="file.path"
+        draggable="true"
         @click="files.setActiveFile(wsId, file.id)"
         @mousedown.middle.prevent="closeFile(file)"
+        @contextmenu.prevent.stop="openTabMenu($event, { kind: 'file', file })"
+        @dragstart="onTabDragStart($event, { kind: 'file', file })"
+        @dragover="onTabDragOver($event, { kind: 'file', file })"
+        @drop="onTabDrop($event, { kind: 'file', file })"
+        @dragend="onTabDragEnd"
       >
         <span class="dirty-dot" :class="{ dirty: isDirty(file) }"></span>
         <span class="file-tab-name ellipsis">{{ file.name }}</span>
@@ -141,10 +275,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
         v-for="diff in diffTabs"
         :key="diff.id"
         class="file-tab diff-tab"
-        :class="{ active: diff.id === activeDiff?.id }"
+        :class="[
+          { active: diff.id === activeDiff?.id, dragging: dragTab?.kind === 'diff' && dragTab?.id === diff.id },
+          tabDropClass('diff', diff.id),
+        ]"
         :title="diff.title"
+        draggable="true"
         @click="files.setActiveDiff(wsId, diff.id)"
         @mousedown.middle.prevent="closeDiffTab(diff)"
+        @contextmenu.prevent.stop="openTabMenu($event, { kind: 'diff', diff })"
+        @dragstart="onTabDragStart($event, { kind: 'diff', diff })"
+        @dragover="onTabDragOver($event, { kind: 'diff', diff })"
+        @drop="onTabDrop($event, { kind: 'diff', diff })"
+        @dragend="onTabDragEnd"
       >
         <span class="diff-tab-icon">±</span>
         <span class="file-tab-name ellipsis">{{ diff.title }}</span>
@@ -155,6 +298,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
         </button>
       </div>
     </div>
+
+    <ContextMenu
+      v-if="tabMenu"
+      :x="tabMenu.x"
+      :y="tabMenu.y"
+      :items="tabMenuItems"
+      @close="closeTabMenu"
+    />
 
     <template v-if="activeDiff">
       <div class="editor-toolbar">
@@ -336,6 +487,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
 }
 .file-tab:hover {
   background: var(--bg-hover);
+}
+.file-tab.dragging {
+  opacity: 0.5;
+}
+.file-tab.drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.file-tab.drop-after {
+  box-shadow: inset -2px 0 0 var(--accent);
 }
 .file-tab.active {
   background: var(--bg-editor);

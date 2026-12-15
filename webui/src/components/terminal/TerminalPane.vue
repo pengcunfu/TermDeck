@@ -25,6 +25,7 @@ const workspaces = useWorkspacesStore()
 const layout = useLayoutStore()
 const host = ref<HTMLDivElement>()
 const menu = ref<{ x: number; y: number } | null>(null)
+const dragOver = ref(false)
 
 let term: Terminal | null = null
 let fitAddon: FitAddon | null = null
@@ -210,6 +211,53 @@ function closeMenu() {
   menu.value = null
 }
 
+function hasPathDrag(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types
+  return !!types && Array.from(types).includes('application/x-termdeck-path')
+}
+
+function onDragOver(event: DragEvent) {
+  if (!hasPathDrag(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+  dragOver.value = true
+}
+
+function onDragLeave(event: DragEvent) {
+  if (!dragOver.value) return
+  const related = event.relatedTarget as Node | null
+  if (related && (event.currentTarget as HTMLElement).contains(related)) return
+  dragOver.value = false
+}
+
+function onDrop(event: DragEvent) {
+  if (!hasPathDrag(event)) return
+  event.preventDefault()
+  dragOver.value = false
+  const raw = event.dataTransfer?.getData('application/x-termdeck-path')
+  if (!raw) return
+  try {
+    const data = JSON.parse(raw) as { path?: string; isDir?: boolean }
+    if (data.path) insertPath(data.path)
+  } catch {
+    // 忽略无法解析的拖拽数据
+  }
+}
+
+function insertPath(path: string) {
+  let text = path.replace(/\/+$/, '')
+  if (/[\s"'&|<>^()$`;]/.test(text)) text = `"${text}"`
+  text += ' '
+  if (term) {
+    term.paste(text)
+    term.focus()
+    return
+  }
+  const sessionId = props.leaf.sessionId
+  if (!sessionId) return
+  void rpc.invoke('terminal.write', { sessionId, data: utf8ToBase64(text) }).catch(() => {})
+}
+
 watch(
   () => props.leaf.sessionId,
   (sessionId, oldSessionId) => {
@@ -263,9 +311,12 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="term-pane"
-    :class="{ focused }"
+    :class="{ focused, 'drag-over': dragOver }"
     @mousedown="emit('focus', leaf.id)"
     @contextmenu.capture.prevent="openMenu"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
   >
     <div class="pane-bar">
       <span class="pane-title ellipsis">{{ title }}</span>
@@ -291,6 +342,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="pane-body">
       <div ref="host" class="term-host"></div>
+      <div v-if="dragOver" class="drop-hint">释放以插入文件路径</div>
       <div v-if="showPending" class="term-pending">正在启动终端…</div>
       <div v-if="showExited" class="term-overlay">
         <template v-if="leaf.status === 'error'">
@@ -307,7 +359,14 @@ onBeforeUnmount(() => {
       v-if="menu"
       :x="menu.x"
       :y="menu.y"
-      :items="[{ label: '重命名终端', action: () => void renameTerminal() }]"
+      :items="[
+        { label: '左右分屏', action: () => emit('split', { paneId: leaf.id, dir: 'row' }) },
+        { label: '上下分屏', action: () => emit('split', { paneId: leaf.id, dir: 'col' }) },
+        { label: '重新启动', disabled: leaf.status === 'pending', action: restart },
+        { separator: true },
+        { label: '重命名终端', action: () => void renameTerminal() },
+        { label: '关闭窗格', danger: true, action: () => terminals.closePane(workspaceId, leaf.id) },
+      ]"
       @close="closeMenu"
     />
   </div>
@@ -326,6 +385,22 @@ onBeforeUnmount(() => {
 }
 .term-pane.focused {
   border-color: var(--accent-border);
+}
+.term-pane.drag-over {
+  border-color: var(--accent);
+}
+.drop-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  border: 1px dashed var(--accent);
+  color: var(--text);
+  font-size: 12.5px;
+  pointer-events: none;
 }
 .pane-bar {
   height: 24px;

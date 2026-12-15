@@ -11,6 +11,8 @@ const props = defineProps<{ workspaceId: string }>()
 const terminals = useTerminalsStore()
 const workspaces = useWorkspacesStore()
 const tabMenu = ref<{ x: number; y: number; tab: TerminalTab } | null>(null)
+const dragTabId = ref('')
+const dropIndicator = ref<{ id: string; side: 'before' | 'after' } | null>(null)
 
 const state = computed(() => terminals.byWorkspace[props.workspaceId])
 const tabs = computed(() => state.value?.tabs ?? [])
@@ -76,11 +78,91 @@ async function renameTab(tab: TerminalTab) {
       inputValue: tab.title,
       confirmButtonText: '保存',
       cancelButtonText: '取消',
+      inputValidator: (value: string) => (value ?? '').trim().length > 0 || '名称不能为空',
     })
     terminals.renameTab(props.workspaceId, tab.id, result.value)
   } catch {
     // 取消
   }
+}
+
+function cloneTab(tab: TerminalTab) {
+  const id = terminals.duplicateTab(props.workspaceId, tab.id)
+  if (id) terminals.setFocusedPane(props.workspaceId, terminals.firstLeafId(props.workspaceId))
+}
+
+const tabMenuItems = computed(() => {
+  const current = tabMenu.value
+  if (!current) return []
+  const list = tabs.value
+  const index = list.findIndex((t) => t.id === current.tab.id)
+  return [
+    { label: '重命名标签', action: () => void renameTab(current.tab) },
+    { label: '复制标签', action: () => cloneTab(current.tab) },
+    { separator: true },
+    { label: '关闭标签', action: () => terminals.closeTab(props.workspaceId, current.tab.id) },
+    {
+      label: '关闭其他标签',
+      disabled: list.length <= 1,
+      action: () => terminals.closeOtherTabs(props.workspaceId, current.tab.id),
+    },
+    {
+      label: '关闭右侧标签',
+      disabled: index >= list.length - 1,
+      action: () => terminals.closeTabsToRight(props.workspaceId, current.tab.id),
+    },
+    {
+      label: '关闭左侧标签',
+      disabled: index <= 0,
+      action: () => terminals.closeTabsToLeft(props.workspaceId, current.tab.id),
+    },
+    { label: '关闭所有标签', action: () => terminals.closeAllTabs(props.workspaceId) },
+  ]
+})
+
+function onTabDragStart(event: DragEvent, tab: TerminalTab) {
+  dragTabId.value = tab.id
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', tab.title)
+  }
+}
+
+function onTabDragOver(event: DragEvent, tab: TerminalTab) {
+  if (!dragTabId.value || dragTabId.value === tab.id) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const side = event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+  if (!dropIndicator.value || dropIndicator.value.id !== tab.id || dropIndicator.value.side !== side) {
+    dropIndicator.value = { id: tab.id, side }
+  }
+}
+
+function onTabDrop(event: DragEvent, tab: TerminalTab) {
+  event.preventDefault()
+  const srcId = dragTabId.value
+  const indicator = dropIndicator.value
+  dragTabId.value = ''
+  dropIndicator.value = null
+  if (!srcId || srcId === tab.id) return
+  const list = tabs.value
+  const srcIndex = list.findIndex((t) => t.id === srcId)
+  const targetIndex = list.findIndex((t) => t.id === tab.id)
+  if (srcIndex < 0 || targetIndex < 0) return
+  let finalIndex = indicator?.side === 'after' ? targetIndex + 1 : targetIndex
+  if (srcIndex < finalIndex) finalIndex--
+  if (finalIndex !== srcIndex) terminals.moveTab(props.workspaceId, srcId, finalIndex)
+}
+
+function onTabDragEnd() {
+  dragTabId.value = ''
+  dropIndicator.value = null
+}
+
+function tabDropClass(tabId: string): string {
+  const indicator = dropIndicator.value
+  return indicator && indicator.id === tabId ? `drop-${indicator.side}` : ''
 }
 
 function shellName(shellId?: string) {
@@ -96,10 +178,16 @@ function shellName(shellId?: string) {
           v-for="tab in tabs"
           :key="tab.id"
           class="tab"
-          :class="{ active: tab.id === activeTab?.id }"
+          :class="[{ active: tab.id === activeTab?.id, dragging: dragTabId === tab.id }, tabDropClass(tab.id)]"
           :title="tab.title"
+          draggable="true"
           @click="selectTab(tab.id)"
+          @mousedown.middle.prevent="terminals.closeTab(workspaceId, tab.id)"
           @contextmenu.prevent="openTabMenu($event, tab)"
+          @dragstart="onTabDragStart($event, tab)"
+          @dragover="onTabDragOver($event, tab)"
+          @drop="onTabDrop($event, tab)"
+          @dragend="onTabDragEnd"
         >
           <span class="tab-dot" :class="{ running: tab.root.type === 'leaf' && tab.root.status === 'running' }"></span>
           <span class="tab-title ellipsis">{{ tab.title }}</span>
@@ -165,7 +253,7 @@ function shellName(shellId?: string) {
       v-if="tabMenu"
       :x="tabMenu.x"
       :y="tabMenu.y"
-      :items="[{ label: '重命名标签', action: () => void renameTab(tabMenu!.tab) }]"
+      :items="tabMenuItems"
       @close="closeTabMenu"
     />
   </div>
@@ -217,6 +305,15 @@ function shellName(shellId?: string) {
 }
 .tab:hover {
   background: var(--bg-hover);
+}
+.tab.dragging {
+  opacity: 0.5;
+}
+.tab.drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.tab.drop-after {
+  box-shadow: inset -2px 0 0 var(--accent);
 }
 .tab.active {
   background: var(--bg-editor);

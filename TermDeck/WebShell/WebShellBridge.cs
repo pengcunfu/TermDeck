@@ -383,6 +383,44 @@ internal sealed class WebShellBridge : IDisposable
             case "files.markdown":
                 return new { html = WorkspaceFileService.MarkdownToHtml(GetString(parameters, "markdown") ?? "") };
 
+            case "files.createFile":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string path = GetString(parameters, "path") ?? "";
+                return new { path = CoreServices.Files.CreateFile(root, path) };
+            }
+
+            case "files.createDir":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string path = GetString(parameters, "path") ?? "";
+                return new { path = CoreServices.Files.CreateDirectory(root, path) };
+            }
+
+            case "files.rename":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string path = GetString(parameters, "path") ?? "";
+                string newName = GetString(parameters, "newName") ?? "";
+                return new { path = CoreServices.Files.Rename(root, path, newName) };
+            }
+
+            case "files.delete":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string path = GetString(parameters, "path") ?? "";
+                CoreServices.Files.Delete(root, path);
+                return new { ok = true };
+            }
+
+            case "files.copy":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string sourcePath = GetString(parameters, "sourcePath") ?? "";
+                string destPath = GetString(parameters, "destPath") ?? "";
+                return new { path = CoreServices.Files.Copy(root, sourcePath, destPath) };
+            }
+
             case "files.openExternal":
             {
                 (string root, _) = RequireWorkspace(parameters);

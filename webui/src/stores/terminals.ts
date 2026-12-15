@@ -134,6 +134,29 @@ function deserializeNode(node: SerializedNode): PaneNode {
   }
 }
 
+function disposeTabSessions(tab: TerminalTab) {
+  walkLeaves(tab.root, (leaf) => {
+    if (leaf.sessionId) {
+      pendingData.delete(leaf.sessionId)
+      void rpc.invoke('terminal.close', { sessionId: leaf.sessionId }).catch(() => {})
+    }
+  })
+}
+
+function cloneNode(node: PaneNode): PaneNode {
+  if (node.type === 'leaf') {
+    return makeLeaf({ shellId: node.shellId, command: node.command, title: node.title })
+  }
+  return {
+    type: 'split',
+    id: newId(),
+    dir: node.dir,
+    ratio: node.ratio,
+    first: cloneNode(node.first),
+    second: cloneNode(node.second),
+  }
+}
+
 export const useTerminalsStore = defineStore('terminals', {
   state: () => ({
     byWorkspace: {} as Record<string, WorkspaceTerminals>,
@@ -250,22 +273,92 @@ export const useTerminalsStore = defineStore('terminals', {
     },
 
     closeTab(wsId: string, tabId: string) {
+      this.closeTabs(wsId, [tabId])
+    },
+
+    closeTabs(wsId: string, tabIds: string[]) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const removing = new Set(tabIds)
+      if (removing.size === 0) return
+      const activeIndex = state.tabs.findIndex((t) => t.id === state.activeTabId)
+      const activeRemoved = removing.has(state.activeTabId)
+      for (const tab of state.tabs) {
+        if (removing.has(tab.id)) disposeTabSessions(tab)
+      }
+      state.tabs = state.tabs.filter((t) => !removing.has(t.id))
+      if (activeRemoved || !state.tabs.some((t) => t.id === state.activeTabId)) {
+        const next = state.tabs[Math.min(Math.max(activeIndex, 0), state.tabs.length - 1)]
+        state.activeTabId = next?.id ?? ''
+      }
+    },
+
+    closeOtherTabs(wsId: string, tabId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      this.closeTabs(
+        wsId,
+        state.tabs.filter((t) => t.id !== tabId).map((t) => t.id),
+      )
+      if (state.tabs.some((t) => t.id === tabId)) state.activeTabId = tabId
+    },
+
+    closeTabsToRight(wsId: string, tabId: string) {
       const state = this.byWorkspace[wsId]
       if (!state) return
       const index = state.tabs.findIndex((t) => t.id === tabId)
       if (index < 0) return
-      const tab = state.tabs[index]
-      walkLeaves(tab.root, (leaf) => {
-        if (leaf.sessionId) {
-          pendingData.delete(leaf.sessionId)
-          void rpc.invoke('terminal.close', { sessionId: leaf.sessionId }).catch(() => {})
-        }
-      })
-      state.tabs.splice(index, 1)
-      if (state.activeTabId === tabId) {
-        const next = state.tabs[index] ?? state.tabs[index - 1]
-        state.activeTabId = next?.id ?? ''
-      }
+      this.closeTabs(
+        wsId,
+        state.tabs.slice(index + 1).map((t) => t.id),
+      )
+      if (state.tabs.some((t) => t.id === tabId)) state.activeTabId = tabId
+    },
+
+    closeTabsToLeft(wsId: string, tabId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const index = state.tabs.findIndex((t) => t.id === tabId)
+      if (index < 0) return
+      this.closeTabs(
+        wsId,
+        state.tabs.slice(0, index).map((t) => t.id),
+      )
+      if (state.tabs.some((t) => t.id === tabId)) state.activeTabId = tabId
+    },
+
+    closeAllTabs(wsId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      this.closeTabs(
+        wsId,
+        state.tabs.map((t) => t.id),
+      )
+      state.activeTabId = ''
+    },
+
+    /** 复制标签：按同样的分屏结构与启动命令新建一个标签，放在原标签右侧。 */
+    duplicateTab(wsId: string, tabId: string): string {
+      const state = this.byWorkspace[wsId]
+      if (!state) return ''
+      const index = state.tabs.findIndex((t) => t.id === tabId)
+      if (index < 0) return ''
+      const source = state.tabs[index]
+      const tab: TerminalTab = { id: newId(), title: source.title, root: cloneNode(source.root) }
+      state.tabs.splice(index + 1, 0, tab)
+      state.activeTabId = tab.id
+      return tab.id
+    },
+
+    /** 把标签移动到指定下标（下标按移除后的数组计算）。 */
+    moveTab(wsId: string, tabId: string, toIndex: number) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const from = state.tabs.findIndex((t) => t.id === tabId)
+      if (from < 0) return
+      const [tab] = state.tabs.splice(from, 1)
+      const target = Math.max(0, Math.min(state.tabs.length, toIndex))
+      state.tabs.splice(target, 0, tab)
     },
 
     setActiveTab(wsId: string, tabId: string) {

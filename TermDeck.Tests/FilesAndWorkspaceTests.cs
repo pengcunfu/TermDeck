@@ -117,6 +117,90 @@ public class WorkspaceFileServiceTests
         Assert.Equal("gb18030", read.Encoding);
         Assert.Equal("中文内容", read.Content);
     }
+
+    [Fact]
+    public void CreateFileAndDir_CreatesAndRejectsDuplicates()
+    {
+        using var tmp = new TempDir();
+        var service = new WorkspaceFileService();
+
+        string file = service.CreateFile(tmp.Path, "src/new.txt");
+        Assert.Equal("src/new.txt", file);
+        Assert.True(File.Exists(Path.Combine(tmp.Path, "src", "new.txt")));
+
+        string dir = service.CreateDirectory(tmp.Path, "src/sub");
+        Assert.Equal("src/sub", dir);
+        Assert.True(Directory.Exists(Path.Combine(tmp.Path, "src", "sub")));
+
+        Assert.Throws<InvalidOperationException>(() => service.CreateFile(tmp.Path, "src/new.txt"));
+        Assert.Throws<InvalidOperationException>(() => service.CreateDirectory(tmp.Path, "src/sub"));
+        Assert.Throws<InvalidOperationException>(() => service.CreateFile(tmp.Path, "bad/../.."));
+        Assert.Throws<InvalidOperationException>(() => service.CreateFile(tmp.Path, "src/name."));
+    }
+
+    [Fact]
+    public void Rename_MovesFileAndDirAndRejectsCollision()
+    {
+        using var tmp = new TempDir();
+        var service = new WorkspaceFileService();
+        service.CreateFile(tmp.Path, "a.txt");
+        service.CreateFile(tmp.Path, "b.txt");
+        service.CreateDirectory(tmp.Path, "dir");
+
+        Assert.Equal("renamed.txt", service.Rename(tmp.Path, "a.txt", "renamed.txt"));
+        Assert.True(File.Exists(Path.Combine(tmp.Path, "renamed.txt")));
+        Assert.False(File.Exists(Path.Combine(tmp.Path, "a.txt")));
+
+        Assert.Equal("dir2", service.Rename(tmp.Path, "dir", "dir2"));
+        Assert.True(Directory.Exists(Path.Combine(tmp.Path, "dir2")));
+
+        Assert.Throws<InvalidOperationException>(() => service.Rename(tmp.Path, "b.txt", "renamed.txt"));
+        Assert.Throws<InvalidOperationException>(() => service.Rename(tmp.Path, "b.txt", "a/b.txt"));
+        Assert.Throws<InvalidOperationException>(() => service.Rename(tmp.Path, "b.txt", ".."));
+        Assert.Throws<InvalidOperationException>(() => service.Rename(tmp.Path, "", "x"));
+    }
+
+    [Fact]
+    public void Delete_RemovesFileAndDirectoryRecursively()
+    {
+        using var tmp = new TempDir();
+        var service = new WorkspaceFileService();
+        service.CreateFile(tmp.Path, "a.txt");
+        service.CreateFile(tmp.Path, "dir/sub/b.txt");
+
+        service.Delete(tmp.Path, "a.txt");
+        Assert.False(File.Exists(Path.Combine(tmp.Path, "a.txt")));
+
+        service.Delete(tmp.Path, "dir");
+        Assert.False(Directory.Exists(Path.Combine(tmp.Path, "dir")));
+
+        Assert.Throws<InvalidOperationException>(() => service.Delete(tmp.Path, ""));
+        Assert.Throws<InvalidOperationException>(() => service.Delete(tmp.Path, "../outside"));
+        Assert.Throws<FileNotFoundException>(() => service.Delete(tmp.Path, "missing.txt"));
+    }
+
+    [Fact]
+    public void Copy_CopiesFileAndDirectoryRecursively()
+    {
+        using var tmp = new TempDir();
+        var service = new WorkspaceFileService();
+        service.CreateFile(tmp.Path, "a.txt");
+        File.WriteAllText(Path.Combine(tmp.Path, "a.txt"), "hello");
+        service.CreateFile(tmp.Path, "dir/sub/b.txt");
+        File.WriteAllText(Path.Combine(tmp.Path, "dir", "sub", "b.txt"), "world");
+
+        Assert.Equal("copy/a - 副本.txt", service.Copy(tmp.Path, "a.txt", "copy/a - 副本.txt"));
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(tmp.Path, "copy", "a - 副本.txt")));
+
+        Assert.Equal("dir2", service.Copy(tmp.Path, "dir", "dir2"));
+        Assert.Equal("world", File.ReadAllText(Path.Combine(tmp.Path, "dir2", "sub", "b.txt")));
+
+        Assert.Throws<InvalidOperationException>(() => service.Copy(tmp.Path, "a.txt", "a.txt"));
+        Assert.Throws<InvalidOperationException>(() => service.Copy(tmp.Path, "dir", "dir/inside"));
+        Assert.Throws<InvalidOperationException>(() => service.Copy(tmp.Path, "a.txt", "copy/a - 副本.txt"));
+        Assert.Throws<InvalidOperationException>(() => service.Copy(tmp.Path, "", "root-copy"));
+        Assert.Throws<FileNotFoundException>(() => service.Copy(tmp.Path, "missing.txt", "x.txt"));
+    }
 }
 
 public class WorkspaceServiceTests
