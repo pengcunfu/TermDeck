@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
 import { rpc } from '@/bridge/rpc'
+import { useFilesStore } from '@/stores/files'
+import { useLayoutStore } from '@/stores/layout'
 import type {
   GitBranch,
   GitCommit,
@@ -25,19 +27,6 @@ export interface WorkspaceGitState {
   commitMessage: string
 }
 
-export interface DiffState {
-  visible: boolean
-  loading: boolean
-  title: string
-  original: string
-  modified: string
-  language: string
-  isBinary: boolean
-  truncated: boolean
-  error: string
-  sideBySide: boolean
-}
-
 function emptyGit(): WorkspaceGitState {
   return {
     status: null,
@@ -58,18 +47,6 @@ function emptyGit(): WorkspaceGitState {
 export const useGitStore = defineStore('git', {
   state: () => ({
     byWorkspace: {} as Record<string, WorkspaceGitState>,
-    diff: {
-      visible: false,
-      loading: false,
-      title: '',
-      original: '',
-      modified: '',
-      language: 'plaintext',
-      isBinary: false,
-      truncated: false,
-      error: '',
-      sideBySide: true,
-    } as DiffState,
   }),
   actions: {
     ensure(wsId: string): WorkspaceGitState {
@@ -200,65 +177,65 @@ export const useGitStore = defineStore('git', {
       if (state) state.commitDetail = null
     },
 
-    openDiffDialog(title: string) {
-      this.diff.visible = true
-      this.diff.loading = true
-      this.diff.error = ''
-      this.diff.title = title
-      this.diff.original = ''
-      this.diff.modified = ''
-      this.diff.isBinary = false
-      this.diff.truncated = false
-    },
-
     async openWorktreeDiff(wsId: string, file: GitFileChange, staged: boolean) {
       const title = `${staged ? '暂存区' : file.untracked ? '未跟踪' : '工作区'} · ${file.path}`
-      this.openDiffDialog(title)
-      try {
-        const res = await rpc.invoke('git.diff', {
+      const key = `worktree:${staged ? 'staged' : 'worktree'}:${file.path}`
+      await this.loadDiffTab(wsId, key, title, file.path, () =>
+        rpc.invoke('git.diff', {
           repoRoot: this.repoRoot(wsId),
           path: file.path,
           origPath: file.origPath,
           staged,
           untracked: file.untracked && !staged,
-        })
-        this.diff.original = res.original
-        this.diff.modified = res.modified
-        this.diff.language = res.language
-        this.diff.isBinary = res.isBinary
-        this.diff.truncated = res.truncated
-      } catch (error) {
-        this.diff.error = error instanceof Error ? error.message : String(error)
-      } finally {
-        this.diff.loading = false
-      }
+        }),
+      )
     },
 
     async openCommitFileDiff(wsId: string, sha: string, file: GitCommitFile) {
       const title = `${sha.slice(0, 7)} · ${file.path}`
-      this.openDiffDialog(title)
-      try {
-        const res = await rpc.invoke('git.commitFileDiff', {
+      const key = `commit:${sha}:${file.path}`
+      await this.loadDiffTab(wsId, key, title, file.path, () =>
+        rpc.invoke('git.commitFileDiff', {
           repoRoot: this.repoRoot(wsId),
           sha,
           path: file.path,
           origPath: file.origPath,
           status: file.status,
-        })
-        this.diff.original = res.original
-        this.diff.modified = res.modified
-        this.diff.language = res.language
-        this.diff.isBinary = res.isBinary
-        this.diff.truncated = res.truncated
-      } catch (error) {
-        this.diff.error = error instanceof Error ? error.message : String(error)
-      } finally {
-        this.diff.loading = false
-      }
+        }),
+      )
     },
 
-    closeDiff() {
-      this.diff.visible = false
+    async loadDiffTab(
+      wsId: string,
+      key: string,
+      title: string,
+      path: string,
+      load: () => Promise<{
+        original: string
+        modified: string
+        language: string
+        isBinary: boolean
+        truncated: boolean
+      }>,
+    ) {
+      const files = useFilesStore()
+      const layout = useLayoutStore()
+      layout.editorVisible = true
+      const tab = files.openDiffTab(wsId, key, title, path)
+      tab.loading = true
+      tab.error = ''
+      try {
+        const res = await load()
+        tab.original = res.original
+        tab.modified = res.modified
+        tab.language = res.language
+        tab.isBinary = res.isBinary
+        tab.truncated = res.truncated
+      } catch (error) {
+        tab.error = error instanceof Error ? error.message : String(error)
+      } finally {
+        tab.loading = false
+      }
     },
   },
 })

@@ -27,9 +27,26 @@ export interface OpenFile {
   conflict: boolean
 }
 
+export interface DiffTab {
+  id: string
+  key: string
+  title: string
+  path: string
+  loading: boolean
+  original: string
+  modified: string
+  language: string
+  isBinary: boolean
+  truncated: boolean
+  error: string
+  sideBySide: boolean
+}
+
 export interface WorkspaceFilesState {
   openFiles: OpenFile[]
+  diffTabs: DiffTab[]
   activeId: string
+  activeDiffId: string
   treeVersion: number
   treeFullRefresh: boolean
   dirtyDirs: string[]
@@ -49,7 +66,9 @@ export interface SaveOutcome {
 function emptyState(): WorkspaceFilesState {
   return {
     openFiles: [],
+    diffTabs: [],
     activeId: '',
+    activeDiffId: '',
     treeVersion: 0,
     treeFullRefresh: false,
     dirtyDirs: [],
@@ -124,6 +143,7 @@ export const useFilesStore = defineStore('files', {
       const existing = state.openFiles.find((f) => f.path === path)
       if (existing) {
         state.activeId = existing.id
+        state.activeDiffId = ''
         return
       }
       const file: OpenFile = {
@@ -149,6 +169,7 @@ export const useFilesStore = defineStore('files', {
       }
       state.openFiles.push(file)
       state.activeId = file.id
+      state.activeDiffId = ''
       await this.loadFile(wsId, file.id)
     },
 
@@ -266,12 +287,62 @@ export const useFilesStore = defineStore('files', {
       if (state.activeId === fileId) {
         const next = state.openFiles[index] ?? state.openFiles[index - 1]
         state.activeId = next?.id ?? ''
+        if (!next && state.diffTabs.length > 0) {
+          state.activeDiffId = state.diffTabs[state.diffTabs.length - 1].id
+        }
       }
     },
 
     setActiveFile(wsId: string, fileId: string) {
       const state = this.byWorkspace[wsId]
-      if (state) state.activeId = fileId
+      if (!state) return
+      state.activeId = fileId
+      state.activeDiffId = ''
+    },
+
+    openDiffTab(wsId: string, key: string, title: string, path: string): DiffTab {
+      const state = this.ensure(wsId)
+      const existing = state.diffTabs.find((d) => d.key === key)
+      if (existing) {
+        existing.title = title
+        state.activeDiffId = existing.id
+        return existing
+      }
+      const tab: DiffTab = {
+        id: newId(),
+        key,
+        title,
+        path,
+        loading: true,
+        original: '',
+        modified: '',
+        language: 'plaintext',
+        isBinary: false,
+        truncated: false,
+        error: '',
+        sideBySide: true,
+      }
+      state.diffTabs.push(tab)
+      const created = state.diffTabs[state.diffTabs.length - 1]
+      state.activeDiffId = created.id
+      return created
+    },
+
+    setActiveDiff(wsId: string, diffId: string) {
+      const state = this.byWorkspace[wsId]
+      if (state) state.activeDiffId = diffId
+    },
+
+    closeDiffTab(wsId: string, diffId: string) {
+      const state = this.byWorkspace[wsId]
+      if (!state) return
+      const index = state.diffTabs.findIndex((d) => d.id === diffId)
+      if (index < 0) return
+      state.diffTabs.splice(index, 1)
+      if (state.activeDiffId === diffId) {
+        const next = state.diffTabs[index] ?? state.diffTabs[index - 1]
+        state.activeDiffId = next?.id ?? ''
+      }
     },
 
     /** 文件树刷新完成后清空脏目录记录（文件树组件调用）。 */

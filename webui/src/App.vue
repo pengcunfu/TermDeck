@@ -19,7 +19,6 @@ import StatusBar from '@/components/layout/StatusBar.vue'
 import Splitter from '@/components/layout/Splitter.vue'
 import TerminalWorkspace from '@/components/terminal/TerminalWorkspace.vue'
 import EditorPanel from '@/components/files/EditorPanel.vue'
-import DiffDialog from '@/components/git/DiffDialog.vue'
 
 const app = useAppStore()
 const workspaces = useWorkspacesStore()
@@ -34,7 +33,8 @@ const activeWsId = computed(() => workspaces.activeId)
 const showSidebar = computed(() => !layout.sidebarCollapsed && !!activeWsId.value)
 const showEditor = computed(() => {
   if (!layout.editorVisible || !activeWsId.value) return false
-  return (files.byWorkspace[activeWsId.value]?.openFiles.length ?? 0) > 0
+  const wsFiles = files.byWorkspace[activeWsId.value]
+  return (wsFiles?.openFiles.length ?? 0) > 0 || (wsFiles?.diffTabs.length ?? 0) > 0
 })
 
 async function activateWorkspace(id: string) {
@@ -234,7 +234,6 @@ onBeforeUnmount(() => {
       </template>
     </div>
     <StatusBar />
-    <DiffDialog />
   </div>
 </template>
 

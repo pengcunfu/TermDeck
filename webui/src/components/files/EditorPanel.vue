@@ -3,10 +3,11 @@ import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { useWorkspacesStore } from '@/stores/workspaces'
-import { useFilesStore, type OpenFile } from '@/stores/files'
+import { useFilesStore, type DiffTab, type OpenFile } from '@/stores/files'
 import { useLayoutStore } from '@/stores/layout'
 import { fileUrl, formatBytes } from '@/utils/format'
 import CodeEditor from './CodeEditor.vue'
+import DiffView from './DiffView.vue'
 
 const workspaces = useWorkspacesStore()
 const files = useFilesStore()
@@ -16,6 +17,16 @@ const wsId = computed(() => workspaces.activeId)
 const state = computed(() => files.byWorkspace[wsId.value])
 const openFiles = computed(() => state.value?.openFiles ?? [])
 const activeFile = computed(() => openFiles.value.find((f) => f.id === state.value?.activeId))
+const diffTabs = computed(() => state.value?.diffTabs ?? [])
+const activeDiff = computed(() => diffTabs.value.find((d) => d.id === state.value?.activeDiffId))
+
+function toggleDiffSideBySide(diff: DiffTab) {
+  diff.sideBySide = !diff.sideBySide
+}
+
+function closeDiffTab(diff: DiffTab) {
+  files.closeDiffTab(wsId.value, diff.id)
+}
 
 function isDirty(file: OpenFile) {
   return files.isDirty(file)
@@ -113,7 +124,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
         v-for="file in openFiles"
         :key="file.id"
         class="file-tab"
-        :class="{ active: file.id === activeFile?.id }"
+        :class="{ active: !activeDiff && file.id === activeFile?.id }"
         :title="file.path"
         @click="files.setActiveFile(wsId, file.id)"
         @mousedown.middle.prevent="closeFile(file)"
@@ -126,9 +137,49 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
           </svg>
         </button>
       </div>
+      <div
+        v-for="diff in diffTabs"
+        :key="diff.id"
+        class="file-tab diff-tab"
+        :class="{ active: diff.id === activeDiff?.id }"
+        :title="diff.title"
+        @click="files.setActiveDiff(wsId, diff.id)"
+        @mousedown.middle.prevent="closeDiffTab(diff)"
+      >
+        <span class="diff-tab-icon">±</span>
+        <span class="file-tab-name ellipsis">{{ diff.title }}</span>
+        <button class="file-tab-close" title="关闭" @click.stop="closeDiffTab(diff)">
+          <svg width="10" height="10" viewBox="0 0 10 10">
+            <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.2" />
+          </svg>
+        </button>
+      </div>
     </div>
 
-    <template v-if="activeFile">
+    <template v-if="activeDiff">
+      <div class="editor-toolbar">
+        <span class="file-path ellipsis" :title="activeDiff.title">{{ activeDiff.title }}</span>
+        <span v-if="activeDiff.truncated" class="diff-note">内容较大，仅显示前 512KB</span>
+        <span class="spacer"></span>
+        <button class="tool-btn" title="切换内联 / 并排视图" @click="toggleDiffSideBySide(activeDiff)">
+          {{ activeDiff.sideBySide ? '切换为内联视图' : '切换为并排视图' }}
+        </button>
+      </div>
+      <div class="editor-body">
+        <div v-if="activeDiff.loading" class="state-hint">正在加载差异…</div>
+        <div v-else-if="activeDiff.error" class="state-hint error">{{ activeDiff.error }}</div>
+        <div v-else-if="activeDiff.isBinary" class="state-hint">二进制文件，无法显示文本差异</div>
+        <DiffView
+          v-else
+          :original="activeDiff.original"
+          :modified="activeDiff.modified"
+          :language="activeDiff.language"
+          :side-by-side="activeDiff.sideBySide"
+        />
+      </div>
+    </template>
+
+    <template v-else-if="activeFile">
       <div class="editor-toolbar">
         <span class="file-path ellipsis" :title="activeFile.path">{{ activeFile.path }}</span>
         <span v-if="activeFile.encoding" class="meta">{{ activeFile.encoding }} · {{ activeFile.eol }}</span>
@@ -298,6 +349,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   top: 0;
   height: 2px;
   background: var(--accent);
+}
+.diff-tab-icon {
+  color: var(--accent-hover);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.diff-note {
+  font-size: 11px;
+  color: var(--yellow);
+  white-space: nowrap;
+  margin-left: 8px;
 }
 .dirty-dot {
   width: 6px;
