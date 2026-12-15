@@ -13,9 +13,100 @@ const files = useFilesStore()
 const git = useGitStore()
 
 const menu = reactive({ visible: false, x: 0, y: 0, workspaceId: '' })
+const drag = reactive({
+  id: '',
+  targetId: '',
+  pos: '' as '' | 'before' | 'after' | 'end',
+})
+let suppressClick = false
 
 function initial(name: string): string {
   return (name || '?').trim().slice(0, 1).toUpperCase()
+}
+
+function onDragStart(event: DragEvent, ws: Workspace) {
+  drag.id = ws.id
+  drag.targetId = ''
+  drag.pos = ''
+  suppressClick = true
+  closeMenu()
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    // WebView2 必须写入数据才会开始拖拽
+    event.dataTransfer.setData('text/plain', ws.id)
+  }
+}
+
+function onDragOver(event: DragEvent, ws: Workspace) {
+  if (!drag.id) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  if (ws.id === drag.id) {
+    drag.targetId = ''
+    drag.pos = ''
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const before = event.clientY < rect.top + rect.height / 2
+  drag.targetId = ws.id
+  drag.pos = before ? 'before' : 'after'
+}
+
+function onListDragOver(event: DragEvent) {
+  if (!drag.id) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  drag.targetId = ''
+  drag.pos = 'end'
+}
+
+function resetDrag() {
+  drag.id = ''
+  drag.targetId = ''
+  drag.pos = ''
+}
+
+function computeOrder(): string[] | null {
+  const current = workspaces.workspaces.map((w) => w.id)
+  if (!drag.id || !current.includes(drag.id)) return null
+  const rest = current.filter((id) => id !== drag.id)
+  if (!drag.targetId) return [...rest, drag.id]
+  const targetIdx = rest.indexOf(drag.targetId)
+  if (targetIdx < 0) return null
+  const insertAt = drag.pos === 'before' ? targetIdx : targetIdx + 1
+  rest.splice(insertAt, 0, drag.id)
+  return rest
+}
+
+async function onDrop(event: DragEvent) {
+  if (!drag.id) return
+  const ids = computeOrder()
+  const prev = workspaces.workspaces.slice()
+  resetDrag()
+  if (!ids) return
+  if (ids.every((id, index) => id === prev[index]?.id)) return
+  // 先本地重排保证跟手，失败再回滚
+  const byId = new Map(prev.map((w) => [w.id, w]))
+  workspaces.workspaces = ids.map((id) => byId.get(id)!).filter(Boolean)
+  try {
+    await workspaces.reorder(ids)
+  } catch (error) {
+    workspaces.workspaces = prev
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function onDragEnd() {
+  resetDrag()
+  // 拖拽结束后浏览器可能补发一次 click，短暂忽略
+  window.setTimeout(() => {
+    suppressClick = false
+  }, 0)
+}
+
+function onItemClick(id: string) {
+  if (suppressClick) return
+  workspaces.setActive(id)
 }
 
 async function addWorkspace() {
@@ -86,15 +177,32 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
 
 <template>
   <aside class="rail">
-    <div class="rail-list">
+    <div
+      class="rail-list"
+      @dragover="onListDragOver"
+      @drop.prevent="onDrop"
+    >
       <div
-        v-for="ws in workspaces.workspaces"
+        v-for="(ws, index) in workspaces.workspaces"
         :key="ws.id"
         class="ws-item"
-        :class="{ active: ws.id === workspaces.activeId }"
+        :class="{
+          active: ws.id === workspaces.activeId,
+          dragging: drag.id === ws.id,
+          'drop-before': drag.id && drag.targetId === ws.id && drag.pos === 'before',
+          'drop-after':
+            drag.id &&
+            ((drag.targetId === ws.id && drag.pos === 'after') ||
+              (!drag.targetId && drag.pos === 'end' && index === workspaces.workspaces.length - 1)),
+        }"
         :title="`${ws.name}\n${ws.path}`"
-        @click="workspaces.setActive(ws.id)"
+        draggable="true"
+        @click="onItemClick(ws.id)"
         @contextmenu.prevent="openMenu($event, ws)"
+        @dragstart="onDragStart($event, ws)"
+        @dragover.stop="onDragOver($event, ws)"
+        @drop.prevent.stop="onDrop"
+        @dragend="onDragEnd"
       >
         <span class="avatar" :style="{ background: ws.color || '#4c8dff' }">{{ initial(ws.name) }}</span>
         <span v-if="ws.id === workspaces.activeId" class="active-bar"></span>
@@ -149,6 +257,27 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
 }
 .ws-item:hover {
   background: rgba(128, 128, 128, 0.2);
+}
+.ws-item.dragging {
+  opacity: 0.35;
+  cursor: grabbing;
+}
+.ws-item.drop-before::before,
+.ws-item.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.ws-item.drop-before::before {
+  top: 1px;
+}
+.ws-item.drop-after::after {
+  bottom: 1px;
 }
 .avatar {
   width: 30px;
