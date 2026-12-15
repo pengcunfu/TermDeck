@@ -166,7 +166,12 @@ onMounted(async () => {
       if (typeof session.layout.sidebarWidth === 'number') layout.setSidebarWidth(session.layout.sidebarWidth)
       if (typeof session.layout.editorWidth === 'number') layout.setEditorWidth(session.layout.editorWidth)
       layout.sidebarCollapsed = !!session.layout.sidebarCollapsed
-      layout.sidebarTab = session.layout.sidebarTab === 'git' ? 'git' : 'files'
+      layout.sidebarTab =
+        session.layout.sidebarTab === 'git'
+          ? 'git'
+          : session.layout.sidebarTab === 'sessions'
+            ? 'sessions'
+            : 'files'
       if (typeof session.layout.editorVisible === 'boolean') layout.editorVisible = session.layout.editorVisible
       if (typeof session.layout.wordWrap === 'boolean') layout.setWordWrap(session.layout.wordWrap)
       if (session.layout.theme === 'light' || session.layout.theme === 'dark') layout.applyTheme(session.layout.theme)

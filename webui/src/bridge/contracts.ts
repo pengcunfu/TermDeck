@@ -131,6 +131,18 @@ export interface GitOperationResult {
   message: string
 }
 
+export interface ClaudeSessionInfo {
+  sessionId: string
+  title: string
+  prompt?: string
+  branch?: string
+  /** 入口类型：claude-vscode / cli / claude-desktop-3p / sdk-cli 等。 */
+  entrypoint?: string
+  /** 最近更新时间（UTC，ISO 8601）。 */
+  updatedAt: string
+  sizeBytes: number
+}
+
 export interface AppInfo {
   name: string
   version: string
@@ -238,6 +250,9 @@ export interface Api {
     params: { repoRoot: string; sha: string; path: string; origPath?: string; status: string }
     result: GitDiffResult
   }
+
+  'claudeSessions.list': { params: { workspaceId: string }; result: { sessions: ClaudeSessionInfo[] } }
+  'claudeSessions.delete': { params: { workspaceId: string; sessionId: string }; result: { ok: boolean } }
 
   'session.load': { params?: undefined; result: { data?: string } }
   'session.save': { params: { data: string }; result: { ok: boolean } }

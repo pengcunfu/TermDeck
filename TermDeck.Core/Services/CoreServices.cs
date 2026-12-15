@@ -1,3 +1,4 @@
+using TermDeck.Core.Claude.Services;
 using TermDeck.Core.Files.Services;
 using TermDeck.Core.Git.Services;
 using TermDeck.Core.Session;
@@ -15,6 +16,7 @@ public static class CoreServices
     public static FileWatcherService Watchers { get; private set; } = null!;
     public static GitService Git { get; private set; } = null!;
     public static SessionStore Session { get; private set; } = null!;
+    public static ClaudeSessionService ClaudeSessions { get; private set; } = null!;
 
     public static void Initialize()
     {
@@ -26,6 +28,7 @@ public static class CoreServices
         Watchers = new FileWatcherService();
         Git = new GitService();
         Session = new SessionStore();
+        ClaudeSessions = new ClaudeSessionService();
     }
 
     public static void Shutdown()

@@ -4,6 +4,7 @@ import { useLayoutStore } from '@/stores/layout'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import FileTree from '@/components/files/FileTree.vue'
 import GitPanel from '@/components/git/GitPanel.vue'
+import ClaudeSessionsPanel from '@/components/sessions/ClaudeSessionsPanel.vue'
 
 const layout = useLayoutStore()
 const workspaces = useWorkspacesStore()
@@ -20,11 +21,24 @@ const wsId = computed(() => workspaces.activeId)
       <button class="sidebar-tab" :class="{ active: layout.sidebarTab === 'git' }" @click="layout.sidebarTab = 'git'">
         Git
       </button>
+      <button
+        class="sidebar-tab"
+        :class="{ active: layout.sidebarTab === 'sessions' }"
+        title="管理 VS Code 中的 Claude Code 会话"
+        @click="layout.sidebarTab = 'sessions'"
+      >
+        会话
+      </button>
     </div>
     <div class="sidebar-body">
       <template v-if="wsId">
         <FileTree v-show="layout.sidebarTab === 'files'" :key="'ft-' + wsId" :workspace-id="wsId" />
         <GitPanel v-if="layout.sidebarTab === 'git'" :key="'git-' + wsId" :workspace-id="wsId" />
+        <ClaudeSessionsPanel
+          v-if="layout.sidebarTab === 'sessions'"
+          :key="'sessions-' + wsId"
+          :workspace-id="wsId"
+        />
       </template>
       <div v-else class="empty-hint">点击左侧 + 添加项目文件夹作为工作空间</div>
     </div>
@@ -49,8 +63,8 @@ const wsId = computed(() => workspaces.activeId)
   background: var(--bg-sidebar);
 }
 .sidebar-tab {
-  flex: 0 0 72px;
-  width: 72px;
+  flex: 1 1 0;
+  min-width: 0;
   border: none;
   background: transparent;
   color: var(--text-muted);

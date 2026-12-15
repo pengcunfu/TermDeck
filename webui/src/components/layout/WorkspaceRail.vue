@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import { useTerminalsStore } from '@/stores/terminals'
@@ -11,6 +11,33 @@ const workspaces = useWorkspacesStore()
 const terminals = useTerminalsStore()
 const files = useFilesStore()
 const git = useGitStore()
+
+const railListRef = ref<HTMLElement | null>(null)
+const rowsPerColumn = ref(1)
+let listResizeObserver: ResizeObserver | null = null
+
+const ITEM_SIZE = 40
+const ITEM_GAP = 8
+const RAIL_PADDING_X = 6
+
+const columnCount = computed(() =>
+  Math.max(1, Math.ceil(workspaces.workspaces.length / Math.max(1, rowsPerColumn.value))),
+)
+const railWidth = computed(() => {
+  const columns = columnCount.value
+  return Math.max(
+    ITEM_SIZE + RAIL_PADDING_X * 2 + 1,
+    columns * ITEM_SIZE + (columns - 1) * ITEM_GAP + RAIL_PADDING_X * 2 + 1,
+  )
+})
+
+function measureRows() {
+  const el = railListRef.value
+  if (!el) return
+  const height = el.clientHeight
+  const rows = Math.max(1, Math.floor((height + ITEM_GAP) / (ITEM_SIZE + ITEM_GAP)))
+  rowsPerColumn.value = rows
+}
 
 const menu = reactive({ visible: false, x: 0, y: 0, workspaceId: '' })
 const iconEditor = reactive({
@@ -258,14 +285,27 @@ async function removeWorkspace() {
   }
 }
 
-onMounted(() => window.addEventListener('mousedown', closeMenu))
-onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
+onMounted(() => {
+  window.addEventListener('mousedown', closeMenu)
+  measureRows()
+  if (railListRef.value) {
+    listResizeObserver = new ResizeObserver(measureRows)
+    listResizeObserver.observe(railListRef.value)
+  }
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('mousedown', closeMenu)
+  listResizeObserver?.disconnect()
+  listResizeObserver = null
+})
 </script>
 
 <template>
-  <aside class="rail">
+  <aside class="rail" :style="{ width: railWidth + 'px' }">
     <div
+      ref="railListRef"
       class="rail-list"
+      :style="{ gridTemplateRows: `repeat(${rowsPerColumn}, ${ITEM_SIZE}px)` }"
       @dragover="onListDragOver"
       @drop.prevent="onDrop"
     >
@@ -397,26 +437,29 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
 
 <style scoped>
 .rail {
-  width: 52px;
+  min-width: 53px;
+  box-sizing: border-box;
   background: var(--bg-activity);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 0;
+  padding: 8px 6px;
   gap: 8px;
   flex-shrink: 0;
   position: relative;
 }
 .rail-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 40px;
   gap: 8px;
-  overflow-y: auto;
-  overflow-x: hidden;
+  justify-content: center;
+  align-content: start;
   flex: 1;
+  min-height: 0;
   width: 100%;
-  align-items: center;
+  overflow: hidden;
 }
 .ws-item {
   position: relative;

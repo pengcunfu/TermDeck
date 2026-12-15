@@ -561,6 +561,19 @@ internal sealed class WebShellBridge : IDisposable
 
             // ---------------- session ----------------
 
+            case "claudeSessions.list":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                return new { sessions = CoreServices.ClaudeSessions.List(root) };
+            }
+
+            case "claudeSessions.delete":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string sessionId = GetString(parameters, "sessionId") ?? "";
+                return new { ok = CoreServices.ClaudeSessions.Delete(root, sessionId) };
+            }
+
             case "session.load":
                 return new { data = CoreServices.Session.LoadRaw() };
 
