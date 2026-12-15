@@ -227,8 +227,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
     </template>
     <div v-else class="editor-empty">
       <svg width="40" height="40" viewBox="0 0 40 40">
-        <rect x="7" y="4" width="26" height="32" rx="4" fill="none" stroke="#2a3346" stroke-width="2" />
-        <path d="M13 14h14M13 20h14M13 26h8" stroke="#3b4a66" stroke-width="2" stroke-linecap="round" />
+        <rect x="7" y="4" width="26" height="32" rx="4" fill="none" stroke="var(--border-strong)" stroke-width="2" />
+        <path d="M13 14h14M13 20h14M13 26h8" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round" />
       </svg>
       <div class="empty-text">从左侧文件树选择文件查看或编辑</div>
     </div>
@@ -242,14 +242,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   height: 100%;
   min-height: 0;
   min-width: 0;
-  background: #0f1115;
+  background: var(--bg-editor);
 }
 .file-tabs {
   display: flex;
   align-items: stretch;
   height: 34px;
-  background: var(--bg-elevated);
-  border-bottom: 1px solid var(--border);
+  background: var(--bg-tab-bar);
+  border-bottom: 1px solid var(--border-subtle);
   overflow-x: auto;
   overflow-y: hidden;
   flex-shrink: 0;
@@ -265,9 +265,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   padding: 0 8px 0 11px;
   min-width: 96px;
   max-width: 190px;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-subtle);
   font-size: 12px;
-  color: var(--text-dim);
+  color: var(--tab-inactive-text);
   cursor: pointer;
   flex-shrink: 0;
   position: relative;
@@ -276,7 +276,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   background: var(--bg-hover);
 }
 .file-tab.active {
-  background: #0f1115;
+  background: var(--bg-editor);
   color: var(--text);
 }
 .file-tab.active::after {
@@ -327,8 +327,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   align-items: center;
   gap: 4px;
   padding: 0 6px 0 10px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
   font-size: 11.5px;
 }
 .file-path {
@@ -363,15 +363,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
 .tool-btn.active {
   background: var(--accent-soft);
   color: var(--accent-hover);
-  border-color: rgba(76, 141, 255, 0.4);
+  border-color: var(--accent-border);
 }
 .tool-btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--btn-primary);
+  border-color: var(--btn-primary);
+  color: var(--on-accent);
 }
 .tool-btn.primary:hover {
-  background: var(--accent-hover);
+  background: var(--btn-primary-hover);
 }
 .tool-btn:disabled {
   opacity: 0.4;
@@ -389,8 +389,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   flex-shrink: 0;
 }
 .banner.warn {
-  background: rgba(210, 153, 34, 0.12);
-  color: #e3b341;
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 .banner-btn {
   border: 1px solid var(--border-strong);
@@ -425,7 +425,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   word-break: break-all;
 }
 .state-hint.error {
-  color: #ff8c85;
+  color: var(--red-text);
 }
 .media-wrap {
   height: 100%;
@@ -434,19 +434,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: repeating-conic-gradient(#141922 0% 25%, #11151d 0% 50%) 50% / 20px 20px;
+  background: repeating-conic-gradient(var(--media-checker-a) 0% 25%, var(--media-checker-b) 0% 50%) 50% / 20px 20px;
 }
 .media-wrap img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 24px var(--shadow);
 }
 .pdf-frame {
   width: 100%;
   height: 100%;
   border: none;
-  background: #1b1f27;
+  background: var(--bg-panel-2);
 }
 .media-center {
   height: 100%;
@@ -514,7 +514,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
   justify-content: center;
   gap: 12px;
   color: var(--text-muted);
-  background: #0f1115;
+  background: var(--bg-editor);
 }
 .empty-text {
   font-size: 12.5px;

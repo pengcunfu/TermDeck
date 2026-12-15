@@ -87,7 +87,7 @@ function onVisibleChange(visible: boolean) {
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
-  background: #0f1115;
+  background: var(--bg-editor);
 }
 .diff-state {
   height: 100%;
@@ -100,7 +100,7 @@ function onVisibleChange(visible: boolean) {
   text-align: center;
 }
 .diff-state.error {
-  color: #ff8c85;
+  color: var(--red-text);
 }
 </style>
 
@@ -111,7 +111,7 @@ function onVisibleChange(visible: boolean) {
 .diff-dialog .el-dialog__header {
   padding: 12px 16px;
   margin-right: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .diff-dialog .el-dialog__headerbtn {
   top: 10px;

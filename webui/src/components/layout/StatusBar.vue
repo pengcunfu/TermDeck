@@ -57,14 +57,14 @@ const gitSummary = computed(() => {
 <style scoped>
 .statusbar {
   height: var(--statusbar-h);
-  background: var(--bg-elevated);
-  border-top: 1px solid var(--border);
+  background: var(--statusbar-bg);
+  border-top: 1px solid transparent;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 0 10px;
   font-size: 11.5px;
-  color: var(--text-dim);
+  color: var(--statusbar-fg);
   flex-shrink: 0;
 }
 .sb-btn {
@@ -73,7 +73,7 @@ const gitSummary = computed(() => {
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: var(--text-dim);
+  color: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -82,8 +82,7 @@ const gitSummary = computed(() => {
   flex-shrink: 0;
 }
 .sb-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text);
+  background: rgba(255, 255, 255, 0.18);
 }
 .spacer {
   flex: 1;
@@ -96,12 +95,12 @@ const gitSummary = computed(() => {
 }
 .path {
   max-width: 46vw;
-  color: var(--text-muted);
+  color: rgba(255, 255, 255, 0.85);
 }
 .link {
   border: none;
   background: transparent;
-  color: var(--text-dim);
+  color: inherit;
   cursor: pointer;
   padding: 0 4px;
   height: 100%;
@@ -109,13 +108,13 @@ const gitSummary = computed(() => {
   font-family: inherit;
 }
 .link:hover {
-  color: var(--accent-hover);
+  background: rgba(255, 255, 255, 0.18);
 }
 .muted {
-  color: var(--text-muted);
+  color: rgba(255, 255, 255, 0.75);
 }
 .branch-icon {
-  color: var(--purple);
+  color: inherit;
   font-size: 12px;
 }
 </style>

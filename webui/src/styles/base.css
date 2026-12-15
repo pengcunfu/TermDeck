@@ -37,14 +37,14 @@ button {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2c3547;
+  background: var(--scrollbar-thumb);
   border-radius: 5px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3b4861;
+  background: var(--scrollbar-thumb-hover);
   background-clip: content-box;
 }
 

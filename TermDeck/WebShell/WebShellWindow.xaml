@@ -10,7 +10,7 @@
         ResizeMode="CanResize"
         WindowStartupLocation="CenterScreen"
         ShowInTaskbar="True"
-        Background="#0f1115"
+        Background="#1e1e1e"
         Loaded="OnLoaded"
         Closing="OnClosing"
         Closed="OnClosed">
@@ -23,11 +23,11 @@
                        HorizontalAlignment="Center"
                        FontSize="24"
                        FontWeight="SemiBold"
-                       Foreground="#e6e9ef" />
+                       Foreground="#cccccc" />
             <TextBlock Text="正在启动界面…"
                        Margin="0,8,0,16"
                        HorizontalAlignment="Center"
-                       Foreground="#8a93a6" />
+                       Foreground="#a9a9a9" />
             <ProgressBar Height="3" IsIndeterminate="True" />
         </StackPanel>
 
@@ -37,8 +37,8 @@
                 Visibility="Collapsed"
                 Margin="24"
                 Padding="22"
-                Background="#171b24"
-                BorderBrush="#2a3140"
+                Background="#252526"
+                BorderBrush="#3c3c3c"
                 BorderThickness="1"
                 CornerRadius="10">
             <StackPanel>
@@ -50,7 +50,7 @@
                 <TextBlock x:Name="FailureDetail"
                            Margin="0,10,0,16"
                            TextWrapping="Wrap"
-                           Foreground="#b6bece" />
+                           Foreground="#cccccc" />
                 <StackPanel Orientation="Horizontal">
                     <Button Content="复制错误" Padding="14,6" Click="OnCopyFailure" />
                     <Button Content="打开日志目录" Margin="8,0,0,0" Padding="14,6" Click="OnOpenLogFolder" />

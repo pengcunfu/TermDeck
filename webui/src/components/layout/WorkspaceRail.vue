@@ -116,8 +116,8 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
 <style scoped>
 .rail {
   width: 52px;
-  background: var(--bg-elevated);
-  border-right: 1px solid var(--border);
+  background: var(--bg-activity);
+  border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -148,7 +148,7 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
   flex-shrink: 0;
 }
 .ws-item:hover {
-  background: var(--bg-hover);
+  background: rgba(128, 128, 128, 0.2);
 }
 .avatar {
   width: 30px;
@@ -164,7 +164,7 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
 }
 .ws-item.active .avatar {
   opacity: 1;
-  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 3.5px var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-activity), 0 0 0 3.5px var(--accent);
 }
 .active-bar {
   position: absolute;
@@ -201,7 +201,7 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 4px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 10px 28px var(--shadow);
 }
 .ctx-menu button {
   display: block;
@@ -219,7 +219,7 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu))
   background: var(--bg-hover);
 }
 .ctx-menu button.danger:hover {
-  background: rgba(248, 81, 73, 0.18);
-  color: #ff8c85;
+  background: var(--danger-soft);
+  color: var(--red-text);
 }
 </style>

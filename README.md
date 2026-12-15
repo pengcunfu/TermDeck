@@ -25,6 +25,10 @@ Windows 上的多终端 / 多工作空间管理工具：把多个项目的 ConPT
 - 日常操作：暂存 / 取消暂存 / 放弃修改 / 删除未跟踪 / 提交（Ctrl+Enter）
 - 分支与历史：切换、新建分支、最近 100 条提交与单提交差异
 
+### 界面主题
+
+VS Code 风格：深色（Dark+）与浅色（Light+）两套主题，标题栏右上角太阳/月亮按钮一键切换，选择随会话记忆；终端、Monaco 编辑器、差异视图、文件树、Git 面板配色同步切换。
+
 ### 快捷键
 
 | 快捷键 | 功能 |
@@ -55,10 +59,21 @@ make build     # Release 构建整个解决方案
 make run       # Debug 构建并启动
 make test      # xunit 单元测试（含 ConPTY 集成测试）
 make publish   # 单文件发布 -> publish/win-x64/TermDeck.exe
+make package   # 便携 zip + NSIS 安装程序 -> publish/release/
 make verify    # 校验 VERSION / csproj / CHANGELOG 一致
 ```
 
 开发前端时可在 `webui/` 运行 `npm run dev`，再以环境变量 `TERMDECK_WEBUI_URL=http://localhost:5173` 启动宿主直接加载 dev server；`TERMDECK_WEBUI_DEVTOOLS=1` 打开 DevTools。
+
+## 安装与发布
+
+`make package` 在 `publish/release/` 生成：
+
+- `TermDeck-<ver>-win-x64-setup.exe`：NSIS 安装程序（按用户安装到 `%LOCALAPPDATA%\Programs\TermDeck`，无需管理员权限）
+- `TermDeck-<ver>-win-x64.zip`：便携版（解压即用）
+- 对应 `.sha256` 校验文件
+
+NSIS 3.x 需安装在本机（默认探测 `D:\App\Package\NSIS3.11`，也可通过 `-NsisDir` 或环境变量 `NSIS_DIR` 指定）。
 
 ## 架构
 

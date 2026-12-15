@@ -9,6 +9,9 @@ import './styles/theme.css'
 import './styles/base.css'
 import App from './App.vue'
 import { rpc } from './bridge/rpc'
+import { applyDocumentTheme, loadStoredTheme } from './utils/theme'
+
+applyDocumentTheme(loadStoredTheme())
 
 const app = createApp(App)
 app.use(createPinia())

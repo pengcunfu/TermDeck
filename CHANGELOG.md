@@ -15,3 +15,5 @@
 - 文件预览与编辑：Monaco 编辑器（代码/文本，编码与换行符保真保存、外部修改冲突提示）、Markdown 源码与渲染切换、图片 / PDF / 音频 / 视频预览、二进制文件信息；一键 VS Code / 资源管理器 / 默认程序打开、复制完整路径
 - Git 面板：状态（暂存 / 未暂存 / 未跟踪 / 冲突）、分支与领先落后、Monaco 并排或内联差异、暂存 / 取消暂存 / 放弃修改 / 删除未跟踪、提交、分支切换与新建、提交历史与单提交差异
 - 快捷键：Ctrl+T 新终端标签、Ctrl+W 关闭标签、Ctrl+Shift+5 左右分屏、Ctrl+Shift+' 上下分屏、Ctrl+B 折叠侧栏、Ctrl+Shift+G 打开 Git 面板、Ctrl+S 保存、终端内 Ctrl+Shift+C/V 复制粘贴
+- 界面主题：VS Code 风格深色（Dark+）与浅色（Light+）双主题，标题栏一键切换并随会话记忆；终端、Monaco 编辑器、差异视图、文件树与 Git 面板配色同步切换
+- 安装与发布：NSIS 安装程序（按用户安装到 `%LOCALAPPDATA%\Programs\TermDeck`，检测 .NET 10 与 WebView2，创建开始菜单/桌面快捷方式与卸载项）与便携 zip，`make package` 一键产出

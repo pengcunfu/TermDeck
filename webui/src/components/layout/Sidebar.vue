@@ -39,14 +39,14 @@ const wsId = computed(() => workspaces.activeId)
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--bg-panel);
+  background: var(--bg-sidebar);
 }
 .sidebar-tabs {
   display: flex;
   height: 32px;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
 }
 .sidebar-tab {
   flex: 1;

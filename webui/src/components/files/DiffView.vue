@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ensureMonacoTheme, monaco } from '@/utils/monaco'
+import { useLayoutStore } from '@/stores/layout'
 
 const props = defineProps<{
   original: string
@@ -9,6 +10,7 @@ const props = defineProps<{
   sideBySide: boolean
 }>()
 
+const layout = useLayoutStore()
 const container = ref<HTMLDivElement>()
 let diffEditor: monaco.editor.IStandaloneDiffEditor | null = null
 let originalModel: monaco.editor.ITextModel | null = null
@@ -30,7 +32,7 @@ onMounted(() => {
   if (!container.value) return
   ensureMonacoTheme()
   diffEditor = monaco.editor.createDiffEditor(container.value, {
-    theme: 'termdeck-dark',
+    theme: layout.theme === 'light' ? 'termdeck-light' : 'termdeck-dark',
     automaticLayout: false,
     readOnly: true,
     originalEditable: false,
@@ -67,6 +69,13 @@ watch(
 )
 
 watch(
+  () => layout.theme,
+  (theme) => {
+    monaco.editor.setTheme(theme === 'light' ? 'termdeck-light' : 'termdeck-dark')
+  },
+)
+
+watch(
   () => props.sideBySide,
   (sideBySide) => {
     diffEditor?.updateOptions({ renderSideBySide: sideBySide })
@@ -94,6 +103,6 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   min-height: 0;
-  background: #0f1115;
+  background: var(--bg-editor);
 }
 </style>

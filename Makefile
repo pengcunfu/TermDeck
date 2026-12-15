@@ -31,6 +31,7 @@ CSPROJ      := TermDeck/TermDeck.csproj
 RUNTIME     := win-x64
 
 PUBLISH_DIR := publish/$(RUNTIME)
+RELEASE_DIR := publish/release
 
 VER := $(strip $(file <VERSION))
 
@@ -42,7 +43,7 @@ ARGS   ?=
 # ============================================================
 .DEFAULT_GOAL := help
 
-.PHONY: help build run test publish verify clean stop-app webui
+.PHONY: help build run test publish package verify clean stop-app webui
 
 help:
 	@echo "TermDeck - available commands"
@@ -53,6 +54,7 @@ help:
 	@echo "  make run          Build and run the WPF host (Debug)"
 	@echo "  make test         Run the xunit suite (TermDeck.Tests)"
 	@echo "  make publish      Single-file publish -> $(PUBLISH_DIR)/"
+	@echo "  make package      Portable zip + NSIS installer -> $(RELEASE_DIR)/"
 	@echo "  make verify       Check VERSION / TermDeck.csproj / CHANGELOG agree"
 	@echo "  make stop-app     Close a running host instance"
 	@echo "  make clean        Remove build output"
@@ -77,6 +79,10 @@ test:
 publish: webui
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/publish.ps1 $(ARGS)
 	@echo "[ok] published -> $(PUBLISH_DIR)"
+
+package: webui
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutputDir $(RELEASE_DIR) $(ARGS)
+	@echo "[ok] release -> $(RELEASE_DIR)"
 
 verify:
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/verify-version.ps1 $(ARGS)

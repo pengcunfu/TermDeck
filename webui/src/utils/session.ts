@@ -22,6 +22,7 @@ export interface SessionData {
     sidebarCollapsed?: boolean
     sidebarTab?: 'files' | 'git'
     editorVisible?: boolean
+    theme?: 'dark' | 'light'
   }
   workspaces?: Record<string, SessionWorkspaceData>
 }
@@ -63,6 +64,7 @@ export async function saveSessionNow() {
       sidebarCollapsed: layout.sidebarCollapsed,
       sidebarTab: layout.sidebarTab,
       editorVisible: layout.editorVisible,
+      theme: layout.theme,
     },
     workspaces: {},
   }

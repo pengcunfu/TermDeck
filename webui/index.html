@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <title>燧岚终端台</title>
+    <script>
+      try {
+        if (localStorage.getItem('termdeck.theme') === 'light') {
+          var r = document.documentElement
+          r.classList.remove('dark')
+          r.classList.add('light')
+          r.dataset.theme = 'light'
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="app"></div>

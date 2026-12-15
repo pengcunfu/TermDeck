@@ -285,8 +285,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   padding: 0 6px 0 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
 }
 .ws-label {
   flex: 1;
@@ -338,11 +338,11 @@ onBeforeUnmount(() => {
 .folder-icon {
   display: inline-flex;
   align-items: center;
-  color: #d6a84a;
+  color: var(--icon-folder);
   flex-shrink: 0;
 }
 .folder-icon.open {
-  color: #f0c060;
+  color: var(--icon-folder-open);
 }
 .file-badge {
   width: 16px;
@@ -358,34 +358,34 @@ onBeforeUnmount(() => {
   line-height: 1;
 }
 .b-blue {
-  color: #6aa9ff;
+  color: var(--icon-blue);
 }
 .b-yellow {
-  color: #e3b341;
+  color: var(--icon-yellow);
 }
 .b-green {
-  color: #56d364;
+  color: var(--icon-green);
 }
 .b-cyan {
-  color: #56d4dd;
+  color: var(--icon-cyan);
 }
 .b-purple {
-  color: #c297ff;
+  color: var(--icon-purple);
 }
 .b-pink {
-  color: #f778ba;
+  color: var(--icon-pink);
 }
 .b-red {
-  color: #ff7b72;
+  color: var(--icon-red);
 }
 .b-gray {
-  color: #8a93a6;
+  color: var(--icon-gray);
 }
 .row-name {
   min-width: 0;
 }
 .tree-error {
-  color: #ff8c85;
+  color: var(--red-text);
   font-size: 12px;
   padding: 12px;
   word-break: break-all;

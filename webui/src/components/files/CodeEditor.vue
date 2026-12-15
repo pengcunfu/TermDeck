@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ensureMonacoTheme, monaco } from '@/utils/monaco'
+import { useLayoutStore } from '@/stores/layout'
 
 const props = defineProps<{
   modelValue: string
@@ -9,6 +10,7 @@ const props = defineProps<{
   readOnly: boolean
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>()
+const layout = useLayoutStore()
 
 const container = ref<HTMLDivElement>()
 let editor: monaco.editor.IStandaloneCodeEditor | null = null
@@ -27,7 +29,7 @@ onMounted(() => {
   }
   editor = monaco.editor.create(container.value, {
     model,
-    theme: 'termdeck-dark',
+    theme: layout.theme === 'light' ? 'termdeck-light' : 'termdeck-dark',
     readOnly: props.readOnly,
     automaticLayout: false,
     minimap: { enabled: false },
@@ -78,6 +80,13 @@ watch(
 )
 
 watch(
+  () => layout.theme,
+  (theme) => {
+    monaco.editor.setTheme(theme === 'light' ? 'termdeck-light' : 'termdeck-dark')
+  },
+)
+
+watch(
   () => props.readOnly,
   (readOnly) => {
     editor?.updateOptions({ readOnly })
@@ -103,6 +112,6 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   min-height: 0;
-  background: #0f1115;
+  background: var(--bg-editor);
 }
 </style>

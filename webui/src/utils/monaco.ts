@@ -23,32 +23,54 @@ export function ensureMonacoTheme() {
   monaco.editor.defineTheme('termdeck-dark', {
     base: 'vs-dark',
     inherit: true,
-    rules: [
-      { token: 'comment', foreground: '6c768b', fontStyle: 'italic' },
-      { token: 'keyword', foreground: 'ff7b72' },
-      { token: 'string', foreground: 'a5d6ff' },
-      { token: 'number', foreground: '79c0ff' },
-      { token: 'type', foreground: 'ffa657' },
-    ],
+    rules: [],
     colors: {
-      'editor.background': '#0f1115',
-      'editor.foreground': '#d9dee8',
-      'editorLineNumber.foreground': '#3f4a5f',
-      'editorLineNumber.activeForeground': '#9aa4b8',
+      'editor.background': '#1e1e1e',
+      'editor.foreground': '#cccccc',
+      'editorLineNumber.foreground': '#5a5a5a',
+      'editorLineNumber.activeForeground': '#c6c6c6',
       'editor.selectionBackground': '#264f78',
-      'editor.inactiveSelectionBackground': '#1f3a57',
-      'editor.lineHighlightBackground': '#151b26',
-      'editorCursor.foreground': '#4c8dff',
-      'editorIndentGuide.background1': '#1f2633',
-      'editorIndentGuide.activeBackground1': '#33405a',
-      'editorWidget.background': '#171c27',
-      'editorWidget.border': '#2a3346',
-      'diffEditor.insertedTextBackground': '#3fb95022',
-      'diffEditor.removedTextBackground': '#f8514922',
-      'diffEditor.insertedLineBackground': '#3fb95015',
-      'diffEditor.removedLineBackground': '#f8514915',
+      'editor.inactiveSelectionBackground': '#3a3d41',
+      'editor.lineHighlightBackground': '#2a2d2e',
+      'editorCursor.foreground': '#aeafad',
+      'editorIndentGuide.background1': '#404040',
+      'editorIndentGuide.activeBackground1': '#707070',
+      'editorWidget.background': '#252526',
+      'editorWidget.border': '#454545',
+      'diffEditor.insertedTextBackground': '#9bb95533',
+      'diffEditor.removedTextBackground': '#ff000033',
+      'diffEditor.insertedLineBackground': '#9bb9551a',
+      'diffEditor.removedLineBackground': '#ff00001a',
     },
   })
+  monaco.editor.defineTheme('termdeck-light', {
+    base: 'vs',
+    inherit: true,
+    rules: [],
+    colors: {
+      'editor.background': '#ffffff',
+      'editor.foreground': '#333333',
+      'editorLineNumber.foreground': '#9a9a9a',
+      'editorLineNumber.activeForeground': '#333333',
+      'editor.selectionBackground': '#add6ff',
+      'editor.inactiveSelectionBackground': '#e5ebf1',
+      'editor.lineHighlightBackground': '#f3f3f3',
+      'editorCursor.foreground': '#333333',
+      'editorIndentGuide.background1': '#e0e0e0',
+      'editorIndentGuide.activeBackground1': '#b0b0b0',
+      'editorWidget.background': '#f3f3f3',
+      'editorWidget.border': '#c8c8c8',
+      'diffEditor.insertedTextBackground': '#9bb95533',
+      'diffEditor.removedTextBackground': '#ff000033',
+      'diffEditor.insertedLineBackground': '#9bb95522',
+      'diffEditor.removedLineBackground': '#ff00001a',
+    },
+  })
+}
+
+export function applyMonacoTheme(theme: 'dark' | 'light') {
+  ensureMonacoTheme()
+  monaco.editor.setTheme(theme === 'light' ? 'termdeck-light' : 'termdeck-dark')
 }
 
 export { monaco }

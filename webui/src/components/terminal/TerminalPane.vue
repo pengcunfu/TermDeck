@@ -9,6 +9,8 @@ import { rpc } from '@/bridge/rpc'
 import { registerTerminalWriter, useTerminalsStore, type PaneLeaf } from '@/stores/terminals'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import { utf8ToBase64 } from '@/utils/base64'
+import { useLayoutStore } from '@/stores/layout'
+import { xtermTheme } from '@/utils/theme'
 
 const props = defineProps<{ workspaceId: string; leaf: PaneLeaf; focused: boolean }>()
 const emit = defineEmits<{
@@ -18,6 +20,7 @@ const emit = defineEmits<{
 
 const terminals = useTerminalsStore()
 const workspaces = useWorkspacesStore()
+const layout = useLayoutStore()
 const host = ref<HTMLDivElement>()
 
 let term: Terminal | null = null
@@ -51,29 +54,7 @@ function initTerminal() {
     cursorBlink: true,
     scrollback: 8000,
     allowProposedApi: true,
-    theme: {
-      background: '#0f1115',
-      foreground: '#d9dee8',
-      cursor: '#4c8dff',
-      cursorAccent: '#0f1115',
-      selectionBackground: 'rgba(76, 141, 255, 0.32)',
-      black: '#1b1f2a',
-      red: '#f85149',
-      green: '#3fb950',
-      yellow: '#d29922',
-      blue: '#4c8dff',
-      magenta: '#a371f7',
-      cyan: '#39c5cf',
-      white: '#d9dee8',
-      brightBlack: '#6c768b',
-      brightRed: '#ff7b72',
-      brightGreen: '#56d364',
-      brightYellow: '#e3b341',
-      brightBlue: '#79c0ff',
-      brightMagenta: '#d2a8ff',
-      brightCyan: '#56d4dd',
-      brightWhite: '#ffffff',
-    },
+    theme: xtermTheme(layout.theme === 'dark'),
   })
   fitAddon = new FitAddon()
   term.loadAddon(fitAddon)
@@ -218,6 +199,13 @@ watch(
 )
 
 watch(
+  () => layout.theme,
+  (theme) => {
+    if (term) term.options.theme = xtermTheme(theme === 'dark')
+  },
+)
+
+watch(
   () => props.focused,
   (focused) => {
     if (focused) nextTick(() => scheduleFit(true))
@@ -297,11 +285,11 @@ onBeforeUnmount(() => {
   height: 100%;
   min-width: 0;
   min-height: 0;
-  background: #0f1115;
+  background: var(--terminal-bg);
   border: 1px solid transparent;
 }
 .term-pane.focused {
-  border-color: rgba(76, 141, 255, 0.28);
+  border-color: var(--accent-border);
 }
 .pane-bar {
   height: 24px;
@@ -310,8 +298,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding: 0 4px 0 10px;
-  background: #131822;
-  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel-2);
+  border-bottom: 1px solid var(--border-subtle);
   font-size: 11.5px;
   color: var(--text-muted);
 }
@@ -379,10 +367,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  background: rgba(27, 34, 48, 0.96);
+  background: var(--bg-overlay);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
   font-size: 12.5px;
   max-width: 90%;
 }
@@ -391,7 +379,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .overlay-text.error {
-  color: #ff8c85;
+  color: var(--red-text);
   white-space: normal;
 }
 .overlay-btn {
@@ -408,11 +396,11 @@ onBeforeUnmount(() => {
   background: var(--bg-hover);
 }
 .overlay-btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--btn-primary);
+  border-color: var(--btn-primary);
+  color: var(--on-accent);
 }
 .overlay-btn.primary:hover {
-  background: var(--accent-hover);
+  background: var(--btn-primary-hover);
 }
 </style>

@@ -377,7 +377,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--bg-panel);
+  background: var(--bg-sidebar);
 }
 .git-header {
   height: 32px;
@@ -386,7 +386,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   padding: 0 6px 0 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .git-title {
   font-size: 12px;
@@ -484,8 +484,8 @@ onBeforeUnmount(() => {
   margin: 0 8px 6px;
   padding: 6px 8px;
   border-radius: 6px;
-  background: rgba(248, 81, 73, 0.12);
-  color: #ff8c85;
+  background: var(--danger-soft);
+  color: var(--red-text);
   font-size: 11.5px;
   word-break: break-all;
 }
@@ -600,19 +600,19 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 .mini-btn.danger:hover {
-  background: rgba(248, 81, 73, 0.2);
-  color: #ff8c85;
+  background: var(--danger-soft);
+  color: var(--red-text);
 }
 .commit-box {
   margin: 12px 10px 4px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
   padding-top: 10px;
 }
 .commit-input {
   width: 100%;
   resize: vertical;
   min-height: 62px;
-  background: var(--bg);
+  background: var(--bg-input);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   color: var(--text);
@@ -622,7 +622,7 @@ onBeforeUnmount(() => {
   outline: none;
 }
 .commit-input:focus {
-  border-color: var(--accent);
+  border-color: var(--focus);
 }
 .commit-actions {
   display: flex;
@@ -639,14 +639,14 @@ onBeforeUnmount(() => {
   padding: 0 16px;
   border: none;
   border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--btn-primary);
+  color: var(--on-accent);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
 }
 .commit-btn:hover {
-  background: var(--accent-hover);
+  background: var(--btn-primary-hover);
 }
 .commit-btn:disabled {
   background: var(--bg-active);
@@ -655,7 +655,7 @@ onBeforeUnmount(() => {
 }
 .log-row {
   padding: 7px 12px;
-  border-bottom: 1px solid rgba(38, 45, 61, 0.55);
+  border-bottom: 1px solid var(--border-subtle);
   cursor: pointer;
 }
 .log-row:hover {

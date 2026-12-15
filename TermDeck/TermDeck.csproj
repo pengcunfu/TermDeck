@@ -18,6 +18,7 @@
     <Authors>燧岚</Authors>
     <Description>Windows 上的多终端 / 多工作空间管理工具：ConPTY 终端、文件树与预览编辑、Git 集成。</Description>
     <StartupObject>TermDeck.Host.Program</StartupObject>
+    <ApplicationIcon>Resources\icon.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);MSB3277</NoWarn>
   </PropertyGroup>
 
@@ -27,6 +28,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TermDeck.Core\TermDeck.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Apache-2.0 要求的 NOTICE 与 LICENSE 随包放在 exe 旁 -->
+    <Content Include="..\NOTICE" Link="NOTICE" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
   <!-- Vue 单页构建产物嵌入 exe，运行时由 WebUiAssets 解压到本地缓存（虚拟主机映射只接受真实目录）。 -->

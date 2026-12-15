@@ -139,8 +139,8 @@ function shellName(shellId?: string) {
       <div v-else class="term-empty">
         <div class="empty-logo">
           <svg width="44" height="44" viewBox="0 0 44 44">
-            <rect x="4" y="8" width="36" height="28" rx="5" fill="none" stroke="#34415b" stroke-width="2" />
-            <path d="M12 18l6 5-6 5M23 28h9" fill="none" stroke="#4c8dff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="4" y="8" width="36" height="28" rx="5" fill="none" stroke="var(--border-strong)" stroke-width="2" />
+            <path d="M12 18l6 5-6 5M23 28h9" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </div>
         <div class="empty-title">还没有终端</div>
@@ -162,15 +162,15 @@ function shellName(shellId?: string) {
   height: 100%;
   min-width: 0;
   min-height: 0;
-  background: #0f1115;
+  background: var(--bg-editor);
 }
 .tab-bar {
   height: 34px;
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
-  background: var(--bg-elevated);
-  border-bottom: 1px solid var(--border);
+  background: var(--bg-tab-bar);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .tabs {
   display: flex;
@@ -191,8 +191,8 @@ function shellName(shellId?: string) {
   padding: 0 8px 0 12px;
   min-width: 96px;
   max-width: 200px;
-  border-right: 1px solid var(--border);
-  color: var(--text-dim);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--tab-inactive-text);
   font-size: 12px;
   cursor: pointer;
   position: relative;
@@ -202,7 +202,7 @@ function shellName(shellId?: string) {
   background: var(--bg-hover);
 }
 .tab.active {
-  background: #0f1115;
+  background: var(--bg-editor);
   color: var(--text);
 }
 .tab.active::after {
@@ -259,7 +259,7 @@ function shellName(shellId?: string) {
   border-radius: 6px;
   border: 1px solid rgba(163, 113, 247, 0.45);
   background: rgba(163, 113, 247, 0.12);
-  color: #c9b1ff;
+  color: var(--purple);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -267,7 +267,6 @@ function shellName(shellId?: string) {
 }
 .claude-btn:hover {
   background: rgba(163, 113, 247, 0.24);
-  color: #e2d4ff;
 }
 .term-body {
   position: relative;
@@ -322,11 +321,11 @@ function shellName(shellId?: string) {
   background: var(--bg-hover);
 }
 .btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--btn-primary);
+  border-color: var(--btn-primary);
+  color: var(--on-accent);
 }
 .btn.primary:hover {
-  background: var(--accent-hover);
+  background: var(--btn-primary-hover);
 }
 </style>

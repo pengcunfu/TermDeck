@@ -9,6 +9,8 @@ import { useFilesStore } from '@/stores/files'
 import { useLayoutStore } from '@/stores/layout'
 import { useGitStore } from '@/stores/git'
 import { loadSession, saveSessionNow, scheduleSessionSave } from '@/utils/session'
+import { applyDocumentTheme } from '@/utils/theme'
+import { applyMonacoTheme } from '@/utils/monaco'
 import TitleBar from '@/components/layout/TitleBar.vue'
 import WorkspaceRail from '@/components/layout/WorkspaceRail.vue'
 import Sidebar from '@/components/layout/Sidebar.vue'
@@ -129,6 +131,15 @@ onMounted(async () => {
     app.maximized = maximized
   })
   window.addEventListener('keydown', onGlobalKeyDown, true)
+  layout.applyTheme(layout.theme)
+  applyMonacoTheme(layout.theme)
+  watch(
+    () => layout.theme,
+    (theme) => {
+      applyDocumentTheme(theme)
+      applyMonacoTheme(theme)
+    },
+  )
 
   watch(
     () => workspaces.activeId,
@@ -147,6 +158,7 @@ onMounted(async () => {
       layout.sidebarCollapsed = !!session.layout.sidebarCollapsed
       layout.sidebarTab = session.layout.sidebarTab === 'git' ? 'git' : 'files'
       if (typeof session.layout.editorVisible === 'boolean') layout.editorVisible = session.layout.editorVisible
+      if (session.layout.theme === 'light' || session.layout.theme === 'dark') layout.applyTheme(session.layout.theme)
     }
     for (const ws of workspaces.workspaces) {
       const wsData = session?.workspaces?.[ws.id]
@@ -226,7 +238,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100%;
   width: 100%;
-  background: var(--bg);
+  background: var(--bg-editor);
   overflow: hidden;
 }
 .app-main {
@@ -274,8 +286,8 @@ onBeforeUnmount(() => {
   width: 56px;
   height: 56px;
   border-radius: 16px;
-  background: linear-gradient(135deg, #4c8dff, #a371f7);
-  color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--purple));
+  color: var(--on-accent);
   font-weight: 700;
   font-size: 28px;
   display: flex;
@@ -296,14 +308,14 @@ onBeforeUnmount(() => {
   margin-top: 14px;
   border: none;
   border-radius: 8px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--btn-primary);
+  color: var(--on-accent);
   font-size: 13.5px;
   padding: 9px 22px;
   cursor: pointer;
 }
 .welcome-btn:hover {
-  background: var(--accent-hover);
+  background: var(--btn-primary-hover);
 }
 .welcome-tip {
   margin-top: 6px;
