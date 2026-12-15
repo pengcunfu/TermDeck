@@ -49,7 +49,8 @@ const wsId = computed(() => workspaces.activeId)
   background: var(--bg-sidebar);
 }
 .sidebar-tab {
-  flex: 1;
+  flex: 0 0 72px;
+  width: 72px;
   border: none;
   background: transparent;
   color: var(--text-muted);

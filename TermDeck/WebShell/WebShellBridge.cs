@@ -352,6 +352,10 @@ internal sealed class WebShellBridge : IDisposable
             case "terminal.list":
                 return new { sessions = CoreServices.Terminals.List() };
 
+            case "system.openExternal":
+                ExternalLauncher.Open(GetString(parameters, "target") ?? "");
+                return new { ok = true };
+
             // ---------------- files ----------------
 
             case "files.list":

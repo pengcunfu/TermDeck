@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
 import { rpc } from '@/bridge/rpc'
@@ -13,6 +12,7 @@ import { utf8ToBase64 } from '@/utils/base64'
 import { useLayoutStore } from '@/stores/layout'
 import { xtermTheme } from '@/utils/theme'
 import { prepareClaudeCommand } from '@/utils/claude'
+import { createTerminalLinkProvider } from '@/utils/terminalLinks'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 
 const props = defineProps<{ workspaceId: string; leaf: PaneLeaf; focused: boolean }>()
@@ -64,7 +64,7 @@ function initTerminal() {
   })
   fitAddon = new FitAddon()
   term.loadAddon(fitAddon)
-  term.loadAddon(new WebLinksAddon())
+  term.registerLinkProvider(createTerminalLinkProvider(term, openTarget))
   term.open(host.value)
 
   try {
@@ -105,6 +105,13 @@ function initTerminal() {
 
   resizeObserver = new ResizeObserver(() => scheduleFit())
   resizeObserver.observe(host.value)
+}
+
+function openTarget(target: string) {
+  void rpc.invoke('system.openExternal', { target }).catch((error) => {
+    const message = error instanceof Error ? error.message : String(error)
+    ElMessage.warning(`无法打开 ${target}：${message}`)
+  })
 }
 
 function flushInput() {
