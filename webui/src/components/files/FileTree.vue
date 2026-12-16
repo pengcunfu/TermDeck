@@ -144,6 +144,11 @@ function revealRoot() {
   if (ws) void rpc.invoke('files.openExternal', { workspaceId: ws.id, path: '', mode: 'reveal' }).catch(() => {})
 }
 
+function openRootInVscode() {
+  const ws = workspaces.active
+  if (ws) void rpc.invoke('files.openExternal', { workspaceId: ws.id, path: '', mode: 'vscode' }).catch(() => {})
+}
+
 // ---------------- 右键菜单与文件操作 ----------------
 
 function errMsg(error: unknown): string {
@@ -508,6 +513,11 @@ onBeforeUnmount(() => {
       <button class="icon-btn" title="在资源管理器中打开工作空间" @click="revealRoot">
         <svg width="13" height="13" viewBox="0 0 14 14">
           <path d="M1.5 4.2c0-.6.5-1.1 1.1-1.1h2.8l1.2 1.4h4.8c.6 0 1.1.5 1.1 1.1v4.7c0 .6-.5 1.1-1.1 1.1H2.6c-.6 0-1.1-.5-1.1-1.1V4.2z" fill="none" stroke="currentColor" stroke-width="1.2" />
+        </svg>
+      </button>
+      <button class="icon-btn" title="用 VS Code 打开工作空间" @click="openRootInVscode">
+        <svg width="13" height="13" viewBox="0 0 14 14">
+          <path d="M4.6 3.5 1.6 7l3 3.5M9.4 3.5 12.4 7l-3 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
     </div>

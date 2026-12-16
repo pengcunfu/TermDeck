@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-if="showEditor">
-        <Splitter direction="vertical" @resize="(delta: number) => layout.setEditorWidth(layout.editorWidth + delta)" />
+        <Splitter direction="vertical" @resize="(delta: number) => layout.setEditorWidth(layout.editorWidth - delta)" />
         <div class="editor-wrap" :style="{ width: layout.editorWidth + 'px' }">
           <EditorPanel />
         </div>

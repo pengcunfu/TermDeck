@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { claudeStateOfNode, useTerminalsStore, type PaneNode, type TerminalTab } from '@/stores/terminals'
 import { useWorkspacesStore } from '@/stores/workspaces'
@@ -193,16 +193,45 @@ function tabDropClass(tabId: string): string {
 function shellName(shellId?: string) {
   return workspaces.shells.find((s) => s.id === shellId)?.name ?? '终端'
 }
+
+const tabsEl = ref<HTMLElement | null>(null)
+
+// 标签过多超出宽度时，鼠标滚轮横向滚动标签栏
+function onTabsWheel(event: WheelEvent) {
+  const el = tabsEl.value
+  if (!el) return
+  const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  if (delta === 0) return
+  const max = el.scrollWidth - el.clientWidth
+  if (max <= 0) return
+  event.preventDefault()
+  el.scrollLeft += delta
+}
+
+// 切换标签 / 关闭标签后，让激活标签滚入可视区
+watch(
+  () => activeTab.value?.id,
+  (id) => {
+    if (!id) return
+    void nextTick(() => {
+      const el = tabsEl.value?.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)
+      el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+  },
+  { immediate: true },
+)
+
 </script>
 
 <template>
   <div class="term-ws">
     <div class="tab-bar">
-      <div class="tabs">
+      <div ref="tabsEl" class="tabs" @wheel="onTabsWheel">
         <div
           v-for="tab in tabs"
           :key="tab.id"
           class="tab"
+          :data-tab-id="tab.id"
           :class="[{ active: tab.id === activeTab?.id, dragging: dragTabId === tab.id }, tabDropClass(tab.id)]"
           :title="tabClaudeLabel(tab) ? `${tab.title} · ${tabClaudeLabel(tab)}` : tab.title"
           draggable="true"

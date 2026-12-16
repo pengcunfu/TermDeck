@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { useWorkspacesStore } from '@/stores/workspaces'
@@ -25,6 +25,33 @@ const openFiles = computed(() => state.value?.openFiles ?? [])
 const activeFile = computed(() => openFiles.value.find((f) => f.id === state.value?.activeId))
 const diffTabs = computed(() => state.value?.diffTabs ?? [])
 const activeDiff = computed(() => diffTabs.value.find((d) => d.id === state.value?.activeDiffId))
+
+const fileTabsEl = ref<HTMLElement | null>(null)
+
+// 标签过多超出宽度时，鼠标滚轮横向滚动标签栏
+function onFileTabsWheel(event: WheelEvent) {
+  const el = fileTabsEl.value
+  if (!el) return
+  const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  if (delta === 0) return
+  const max = el.scrollWidth - el.clientWidth
+  if (max <= 0) return
+  event.preventDefault()
+  el.scrollLeft += delta
+}
+
+// 切换 / 关闭标签后，让激活标签滚入可视区
+watch(
+  () => activeFile.value?.id ?? activeDiff.value?.id,
+  (id) => {
+    if (!id) return
+    nextTick(() => {
+      const el = fileTabsEl.value?.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)
+      el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+  },
+  { immediate: true },
+)
 const allTabs = computed<EditorTabRef[]>(() => [
   ...openFiles.value.map((file): EditorTabRef => ({ kind: 'file', file })),
   ...diffTabs.value.map((diff): EditorTabRef => ({ kind: 'diff', diff })),
@@ -467,11 +494,12 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="editor-panel">
-    <div class="file-tabs">
+    <div ref="fileTabsEl" class="file-tabs" @wheel="onFileTabsWheel">
       <div
         v-for="file in openFiles"
         :key="file.id"
         class="file-tab"
+        :data-tab-id="file.id"
         :class="[
           { active: !activeDiff && file.id === activeFile?.id, dragging: dragTab?.kind === 'file' && dragTab?.id === file.id },
           tabDropClass('file', file.id),
@@ -498,6 +526,7 @@ onBeforeUnmount(() => {
         v-for="diff in diffTabs"
         :key="diff.id"
         class="file-tab diff-tab"
+        :data-tab-id="diff.id"
         :class="[
           { active: diff.id === activeDiff?.id, dragging: dragTab?.kind === 'diff' && dragTab?.id === diff.id },
           tabDropClass('diff', diff.id),

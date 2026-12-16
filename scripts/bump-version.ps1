@@ -1,17 +1,16 @@
-﻿# Bump TermDeck version and keep VERSION / TermDeck.csproj / CHANGELOG.md in sync.
+﻿# Bump TermDeck version and keep VERSION / TermDeck.csproj in sync.
+# CHANGELOG.md is intentionally NOT touched here; the release notes are
+# written manually (or by the AI assistant) before committing.
 # Usage:
 #   .\scripts\bump-version.ps1                  # bump patch (0.2.0 -> 0.2.1)
 #   .\scripts\bump-version.ps1 -Part minor      # bump minor
 #   .\scripts\bump-version.ps1 -Part major      # bump major
-#   .\scripts\bump-version.ps1 -Note "说明文字" # changelog bullet under the new version
 #   .\scripts\bump-version.ps1 -DryRun          # print the new version only
 #   .\scripts\bump-version.ps1 -Root <dir>      # operate on another checkout
 
 param(
     [ValidateSet('patch', 'minor', 'major')]
     [string]$Part = 'patch',
-
-    [string]$Note = '常规升级发布',
 
     [string]$Root = '',
 
@@ -28,7 +27,6 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
 
 $versionPath = Join-Path $root 'VERSION'
 $csprojPath = Join-Path $root 'TermDeck\TermDeck.csproj'
-$changelogPath = Join-Path $root 'CHANGELOG.md'
 
 $current = ([System.IO.File]::ReadAllText($versionPath, [System.Text.Encoding]::UTF8)).Trim()
 if ($current -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
@@ -67,25 +65,14 @@ $csproj = $csproj -replace '<FileVersion>[^<]*</FileVersion>', "<FileVersion>$as
 $csproj = $csproj -replace '<InformationalVersion>[^<]*</InformationalVersion>', "<InformationalVersion>$new</InformationalVersion>"
 [System.IO.File]::WriteAllText($csprojPath, $csproj, $utf8NoBom)
 
-# 3) CHANGELOG.md: prepend a new section before the newest existing one
-$changelog = [System.IO.File]::ReadAllText($changelogPath, [System.Text.Encoding]::UTF8)
-if ($changelog -notmatch [regex]::Escape("## [$new]")) {
-    $marker = '## ['
-    $index = $changelog.IndexOf($marker)
-    if ($index -lt 0) {
-        Write-Error "CHANGELOG.md has no '## [' entry to insert before"
+if ([string]::IsNullOrWhiteSpace($Root)) {
+    $check = ([System.IO.File]::ReadAllText($csprojPath, [System.Text.Encoding]::UTF8))
+    if ($check -notmatch [regex]::Escape("<Version>$new</Version>")) {
+        Write-Error "TermDeck.csproj was not updated to $new"
         exit 1
     }
-    $date = Get-Date -Format 'yyyy-MM-dd'
-    $section = "## [$new] - $date`n`n### 变更`n`n- $Note`n`n"
-    $changelog = $changelog.Substring(0, $index) + $section + $changelog.Substring($index)
-    [System.IO.File]::WriteAllText($changelogPath, $changelog, $utf8NoBom)
-}
-
-if ([string]::IsNullOrWhiteSpace($Root)) {
-    & (Join-Path $PSScriptRoot 'verify-version.ps1')
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 Write-Output "[ok] version bumped: $current -> $new"
+Write-Output "[hint] write the CHANGELOG.md entry for [$new] before committing"
 exit 0

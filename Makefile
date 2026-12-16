@@ -61,14 +61,13 @@ help:
 	@echo "  make publish      Single-file publish -> $(PUBLISH_DIR)/"
 	@echo "  make package      Portable zip + NSIS installer -> $(RELEASE_DIR)/"
 	@echo "  make upgrade      Bump patch version, package, then silently install the NSIS setup"
-	@echo "  make bump-version Bump version only (VERSION + csproj + CHANGELOG)"
+	@echo "  make bump-version Bump version only (VERSION + csproj; CHANGELOG written separately)"
 	@echo "  make verify       Check VERSION / TermDeck.csproj / CHANGELOG agree"
 	@echo "  make clean        Remove build output"
 	@echo ""
 	@echo "  setup directory: $(RELEASE_DIR)"
 	@echo "  make upgrade UPGRADE_ARGS=-DryRun    show what upgrade would do (version not bumped)"
 	@echo "  make upgrade BUMP_ARGS=\"-Part minor\"   choose version bump (default: patch)"
-	@echo "  make upgrade BUMP_ARGS=\"-Note \\\"...\\\"\"   custom changelog bullet"
 	@echo "  CONFIG overrides the build configuration (default: Release)"
 
 webui:
@@ -91,7 +90,7 @@ package: webui
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutputDir $(RELEASE_DIR) $(ARGS)
 	@echo "[ok] release -> $(RELEASE_DIR)"
 
-# Bump VERSION / csproj / CHANGELOG only.
+# Bump VERSION / csproj only. CHANGELOG.md is written separately before commit.
 bump-version:
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/bump-version.ps1 $(BUMP_ARGS)
 
