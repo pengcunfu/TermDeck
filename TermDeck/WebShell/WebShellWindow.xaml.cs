@@ -54,9 +54,8 @@ public partial class WebShellWindow : Window
     {
         InitializeComponent();
         // WebView2 默认背景是白色：在页面首帧绘制前会露出一整块白屏。
-        // 设为与窗口背景 / 启动占位一致的深色，页面加载完之前只显示占位层。
+        // 设为与窗口背景一致的深色，窗口显示即露出 WebView，加载在页面内完成。
         _browser.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xFF, 0x1E, 0x1E, 0x1E);
-        _browser.Visibility = Visibility.Collapsed;
         BrowserHost.Children.Add(_browser);
 
         SourceInitialized += (_, _) => FramelessWindowFrame.Apply(this);
@@ -313,8 +312,6 @@ public partial class WebShellWindow : Window
 
             core.SetVirtualHostNameToFolderMapping(AppHost, WebUiAssets.Root, CoreWebView2HostResourceAccessKind.Allow);
 
-            // 等首屏导航完成（HTML/CSS/JS 已执行、Vue 已挂载）后再揭开 WebView，
-            // 否则 WebView 会在页面空白期直接盖住启动占位，造成白屏闪烁。
             core.Navigate(string.IsNullOrEmpty(DevWebUiUrl) ? $"{AppOrigin}/index.html" : DevWebUiUrl);
         }
         catch (Exception ex)
@@ -373,7 +370,6 @@ public partial class WebShellWindow : Window
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
 
         core.NavigationStarting += OnNavigationStarting;
-        core.NavigationCompleted += OnNavigationCompleted;
         core.NewWindowRequested += OnNewWindowRequested;
         core.ProcessFailed += OnProcessFailed;
         core.DownloadStarting += (_, e) => e.Cancel = true;
@@ -389,15 +385,6 @@ public partial class WebShellWindow : Window
 
         e.Cancel = true;
         TryOpenExternal(e.Uri);
-    }
-
-    private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
-    {
-        if (_browser.Visibility == Visibility.Visible)
-            return;
-        _browser.Visibility = Visibility.Visible;
-        BrowserHost.Visibility = Visibility.Visible;
-        Placeholder.Visibility = Visibility.Collapsed;
     }
 
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
@@ -435,7 +422,6 @@ public partial class WebShellWindow : Window
         FailureTitle.Text = title;
         FailureDetail.Text = detail;
         FailurePanel.Visibility = Visibility.Visible;
-        Placeholder.Visibility = Visibility.Collapsed;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

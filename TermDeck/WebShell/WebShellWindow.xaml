@@ -15,23 +15,7 @@
         Closing="OnClosing"
         Closed="OnClosed">
     <Grid x:Name="Root">
-        <StackPanel x:Name="Placeholder"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Width="320">
-            <TextBlock Text="燧岚终端台"
-                       HorizontalAlignment="Center"
-                       FontSize="24"
-                       FontWeight="SemiBold"
-                       Foreground="#cccccc" />
-            <TextBlock Text="正在启动界面…"
-                       Margin="0,8,0,16"
-                       HorizontalAlignment="Center"
-                       Foreground="#a9a9a9" />
-            <ProgressBar Height="3" IsIndeterminate="True" />
-        </StackPanel>
-
-        <Grid x:Name="BrowserHost" Visibility="Collapsed" />
+        <Grid x:Name="BrowserHost" />
 
         <Border x:Name="FailurePanel"
                 Visibility="Collapsed"
