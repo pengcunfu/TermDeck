@@ -97,12 +97,29 @@ export interface GitStatus {
   files: GitFileChange[]
 }
 
+export interface GitHunkLine {
+  kind: 'context' | 'add' | 'del'
+  oldLine?: number
+  newLine?: number
+  text: string
+}
+
+export interface GitHunk {
+  header: string
+  oldStart: number
+  oldLines: number
+  newStart: number
+  newLines: number
+  lines: GitHunkLine[]
+}
+
 export interface GitDiffResult {
   original: string
   modified: string
   language: string
   isBinary: boolean
   truncated: boolean
+  hunks?: GitHunk[]
 }
 
 export interface GitBranch {
@@ -111,6 +128,22 @@ export interface GitBranch {
   sha: string
   subject: string
   date?: string
+  remote?: boolean
+  upstream?: string
+  track?: string
+}
+
+export interface GitTag {
+  name: string
+  sha: string
+  subject: string
+  date?: string
+}
+
+export interface GitStash {
+  ref: string
+  message: string
+  date: string
 }
 
 export interface GitCommit {
@@ -119,6 +152,9 @@ export interface GitCommit {
   email: string
   date: string
   subject: string
+  body?: string
+  parents?: string[]
+  refs?: string[]
 }
 
 export interface GitCommitFile {
@@ -130,6 +166,25 @@ export interface GitCommitFile {
 export interface GitCommitDetail {
   commit: GitCommit
   files: GitCommitFile[]
+}
+
+export interface GitConflictFile {
+  path: string
+  base: string
+  ours: string
+  theirs: string
+  working: string
+  hasBase: boolean
+  hasOurs: boolean
+  hasTheirs: boolean
+  isBinary: boolean
+}
+
+export interface GitBlameLine {
+  sha: string
+  author: string
+  date: string
+  summary: string
 }
 
 export interface GitOperationResult {
@@ -270,12 +325,57 @@ export interface Api {
   'git.unstage': { params: { repoRoot: string; paths: string[] }; result: GitOperationResult }
   'git.discard': { params: { repoRoot: string; paths: string[] }; result: GitOperationResult }
   'git.deleteUntracked': { params: { repoRoot: string; paths: string[] }; result: GitOperationResult }
-  'git.commit': { params: { repoRoot: string; message: string }; result: GitOperationResult }
+  'git.commit': { params: { repoRoot: string; message: string; amend?: boolean }; result: GitOperationResult }
+  'git.headMessage': { params: { repoRoot: string }; result: { message: string } }
+  'git.stageHunk': { params: { repoRoot: string; path: string; hunkIndex: number }; result: GitOperationResult }
+  'git.unstageHunk': { params: { repoRoot: string; path: string; hunkIndex: number }; result: GitOperationResult }
+  'git.discardHunk': { params: { repoRoot: string; path: string; hunkIndex: number }; result: GitOperationResult }
+  'git.stageLines': {
+    params: { repoRoot: string; path: string; oldStart: number; oldEnd: number; newStart: number; newEnd: number }
+    result: GitOperationResult
+  }
+  'git.unstageLines': {
+    params: { repoRoot: string; path: string; oldStart: number; oldEnd: number; newStart: number; newEnd: number }
+    result: GitOperationResult
+  }
+  'git.discardLines': {
+    params: { repoRoot: string; path: string; oldStart: number; oldEnd: number; newStart: number; newEnd: number }
+    result: GitOperationResult
+  }
   'git.fetch': { params: { repoRoot: string }; result: GitOperationResult }
   'git.push': { params: { repoRoot: string }; result: GitOperationResult }
+  'git.pull': { params: { repoRoot: string }; result: GitOperationResult }
+  'git.sync': { params: { repoRoot: string }; result: GitOperationResult }
   'git.branches': { params: { repoRoot: string }; result: { branches: GitBranch[] } }
   'git.checkout': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.checkoutRemote': { params: { repoRoot: string; remoteName: string; localName?: string }; result: GitOperationResult }
   'git.createBranch': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.deleteBranch': { params: { repoRoot: string; name: string; force?: boolean }; result: GitOperationResult }
+  'git.renameBranch': { params: { repoRoot: string; oldName: string; newName: string }; result: GitOperationResult }
+  'git.mergeBranch': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.rebase': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.tags': { params: { repoRoot: string }; result: { tags: GitTag[] } }
+  'git.createTag': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.deleteTag': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.stashes': { params: { repoRoot: string }; result: { stashes: GitStash[] } }
+  'git.saveStash': { params: { repoRoot: string; message?: string; includeUntracked?: boolean }; result: GitOperationResult }
+  'git.applyStash': { params: { repoRoot: string; stashRef: string }; result: GitOperationResult }
+  'git.popStash': { params: { repoRoot: string; stashRef: string }; result: GitOperationResult }
+  'git.dropStash': { params: { repoRoot: string; stashRef: string }; result: GitOperationResult }
+  'git.graph': { params: { repoRoot: string; limit?: number }; result: { commits: GitCommit[] } }
+  'git.revert': { params: { repoRoot: string; sha: string }; result: GitOperationResult }
+  'git.cherryPick': { params: { repoRoot: string; sha: string }; result: GitOperationResult }
+  'git.reset': { params: { repoRoot: string; sha: string; mode: 'soft' | 'mixed' | 'hard' }; result: GitOperationResult }
+  'git.resolveConflict': {
+    params: { repoRoot: string; path: string; resolution: 'ours' | 'theirs' | 'both' }
+    result: GitOperationResult
+  }
+  'git.blameLine': { params: { repoRoot: string; path: string; line: number }; result: GitBlameLine }
+  'git.conflictFile': { params: { repoRoot: string; path: string }; result: GitConflictFile }
+  'git.saveConflictResolution': {
+    params: { repoRoot: string; path: string; content: string }
+    result: GitOperationResult
+  }
   'git.log': { params: { repoRoot: string; limit?: number }; result: { commits: GitCommit[]; unpushed: string[] } }
   'git.commitDetail': { params: { repoRoot: string; sha: string }; result: GitCommitDetail }
   'git.commitFileDiff': {

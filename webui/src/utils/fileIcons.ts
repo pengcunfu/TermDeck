@@ -65,6 +65,11 @@ function detectLanguageId(fileName: string): string | undefined {
   return undefined
 }
 
+/** 根据文件名推断 Monaco 语言标识，无法识别时返回 plaintext */
+export function detectLanguage(fileName: string): string {
+  return detectLanguageId(fileName) ?? 'plaintext'
+}
+
 function findIconId(fileName: string, variant: ThemeVariant): string | undefined {
   const name = fileName.toLowerCase()
   const byName = variant.fileNames?.[name]

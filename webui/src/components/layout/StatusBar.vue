@@ -32,7 +32,12 @@ const gitSummary = computed(() => {
   const status = git.byWorkspace[workspaces.activeId]?.status
   if (!status?.isRepo) return ''
   const changed = status.files.length
-  return changed > 0 ? `${status.branch} · ${changed} 处变更` : status.branch
+  let text = status.detached ? '分离头指针' : status.branch
+  if (status.upstream) {
+    if (status.ahead > 0) text += ` ↑${status.ahead}`
+    if (status.behind > 0) text += ` ↓${status.behind}`
+  }
+  return changed > 0 ? `${text} · ${changed} 处变更` : text
 })
 </script>
 

@@ -575,7 +575,77 @@ internal sealed class WebShellBridge : IDisposable
             case "git.commit":
             {
                 string repoRoot = RequireRepoRoot(parameters);
-                return await CoreServices.Git.CommitAsync(repoRoot, GetString(parameters, "message") ?? "").ConfigureAwait(true);
+                bool amend = GetBool(parameters, "amend");
+                return await CoreServices.Git.CommitAsync(repoRoot, GetString(parameters, "message") ?? "", amend).ConfigureAwait(true);
+            }
+
+            case "git.headMessage":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return new { message = await CoreServices.Git.GetHeadMessageAsync(repoRoot).ConfigureAwait(true) };
+            }
+
+            case "git.stageHunk":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.StageHunkAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "",
+                    GetInt(parameters, "hunkIndex", -1)).ConfigureAwait(true);
+            }
+
+            case "git.unstageHunk":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.UnstageHunkAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "",
+                    GetInt(parameters, "hunkIndex", -1)).ConfigureAwait(true);
+            }
+
+            case "git.discardHunk":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.DiscardHunkAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "",
+                    GetInt(parameters, "hunkIndex", -1)).ConfigureAwait(true);
+            }
+
+            case "git.stageLines":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.StageLinesAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "",
+                    GetInt(parameters, "oldStart", 0),
+                    GetInt(parameters, "oldEnd", 0),
+                    GetInt(parameters, "newStart", 0),
+                    GetInt(parameters, "newEnd", 0)).ConfigureAwait(true);
+            }
+
+            case "git.unstageLines":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.UnstageLinesAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "",
+                    GetInt(parameters, "oldStart", 0),
+                    GetInt(parameters, "oldEnd", 0),
+                    GetInt(parameters, "newStart", 0),
+                    GetInt(parameters, "newEnd", 0)).ConfigureAwait(true);
+            }
+
+            case "git.discardLines":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.DiscardLinesAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "",
+                    GetInt(parameters, "oldStart", 0),
+                    GetInt(parameters, "oldEnd", 0),
+                    GetInt(parameters, "newStart", 0),
+                    GetInt(parameters, "newEnd", 0)).ConfigureAwait(true);
             }
 
             case "git.fetch":
@@ -588,6 +658,18 @@ internal sealed class WebShellBridge : IDisposable
             {
                 string repoRoot = RequireRepoRoot(parameters);
                 return await CoreServices.Git.PushAsync(repoRoot).ConfigureAwait(true);
+            }
+
+            case "git.pull":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.PullAsync(repoRoot).ConfigureAwait(true);
+            }
+
+            case "git.sync":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.SyncAsync(repoRoot).ConfigureAwait(true);
             }
 
             case "git.branches":
@@ -606,6 +688,161 @@ internal sealed class WebShellBridge : IDisposable
             {
                 string repoRoot = RequireRepoRoot(parameters);
                 return await CoreServices.Git.CreateBranchAsync(repoRoot, GetString(parameters, "name") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.checkoutRemote":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.CheckoutRemoteAsync(
+                    repoRoot,
+                    GetString(parameters, "remoteName") ?? "",
+                    GetString(parameters, "localName") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.deleteBranch":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.DeleteBranchAsync(
+                    repoRoot,
+                    GetString(parameters, "name") ?? "",
+                    GetBool(parameters, "force")).ConfigureAwait(true);
+            }
+
+            case "git.renameBranch":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.RenameBranchAsync(
+                    repoRoot,
+                    GetString(parameters, "oldName") ?? "",
+                    GetString(parameters, "newName") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.mergeBranch":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.MergeBranchAsync(repoRoot, GetString(parameters, "name") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.rebase":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.RebaseAsync(repoRoot, GetString(parameters, "name") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.tags":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return new { tags = await CoreServices.Git.GetTagsAsync(repoRoot).ConfigureAwait(true) };
+            }
+
+            case "git.createTag":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.CreateTagAsync(repoRoot, GetString(parameters, "name") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.deleteTag":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.DeleteTagAsync(repoRoot, GetString(parameters, "name") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.stashes":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return new { stashes = await CoreServices.Git.GetStashesAsync(repoRoot).ConfigureAwait(true) };
+            }
+
+            case "git.saveStash":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.SaveStashAsync(
+                    repoRoot,
+                    GetString(parameters, "message"),
+                    GetBool(parameters, "includeUntracked")).ConfigureAwait(true);
+            }
+
+            case "git.applyStash":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.ApplyStashAsync(repoRoot, GetString(parameters, "stashRef") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.popStash":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.PopStashAsync(repoRoot, GetString(parameters, "stashRef") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.dropStash":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.DropStashAsync(repoRoot, GetString(parameters, "stashRef") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.graph":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return new
+                {
+                    commits = await CoreServices.Git.GetGraphAsync(repoRoot, GetInt(parameters, "limit", 200)).ConfigureAwait(true),
+                };
+            }
+
+            case "git.revert":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.RevertCommitAsync(repoRoot, GetString(parameters, "sha") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.cherryPick":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.CherryPickAsync(repoRoot, GetString(parameters, "sha") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.reset":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.ResetAsync(
+                    repoRoot,
+                    GetString(parameters, "sha") ?? "",
+                    GetString(parameters, "mode") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.resolveConflict":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.ResolveConflictAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "",
+                    GetString(parameters, "resolution") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.blameLine":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.GetBlameLineAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "",
+                    GetInt(parameters, "line", 1)).ConfigureAwait(true);
+            }
+
+            case "git.conflictFile":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.GetConflictFileAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "").ConfigureAwait(true);
+            }
+
+            case "git.saveConflictResolution":
+            {
+                string repoRoot = RequireRepoRoot(parameters);
+                return await CoreServices.Git.SaveConflictResolutionAsync(
+                    repoRoot,
+                    GetString(parameters, "path") ?? "",
+                    GetString(parameters, "content") ?? "").ConfigureAwait(true);
             }
 
             case "git.log":

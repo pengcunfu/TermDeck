@@ -2,16 +2,18 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
-import type { FileEntry } from '@/bridge/contracts'
+import type { FileEntry, GitFileChange } from '@/bridge/contracts'
 import { useFilesStore } from '@/stores/files'
+import { useGitStore } from '@/stores/git'
 import { useWorkspacesStore } from '@/stores/workspaces'
-import { dirname } from '@/utils/format'
+import { dirname, gitStatusLetter } from '@/utils/format'
 import { resolveFileIcon, type FileIcon } from '@/utils/fileIcons'
 import { useLayoutStore } from '@/stores/layout'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 
 const props = defineProps<{ workspaceId: string }>()
 const files = useFilesStore()
+const git = useGitStore()
 const workspaces = useWorkspacesStore()
 const layout = useLayoutStore()
 
@@ -395,12 +397,102 @@ function fileIcon(entry: FileEntry): FileIcon {
   return resolveFileIcon(entry.name, layout.theme === 'light')
 }
 
+// ---------------- Git 状态着色 ----------------
+
+const gitStatusMap = computed<Map<string, GitFileChange>>(() => {
+  const map = new Map<string, GitFileChange>()
+  const status = git.byWorkspace[props.workspaceId]?.status
+  if (!status?.isRepo) return map
+  const normalize = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '')
+  const wsPath = normalize(workspaces.workspaces.find((w) => w.id === props.workspaceId)?.path ?? '')
+  const repoRoot = normalize(status.repoRoot ?? '')
+  let prefix = ''
+  if (wsPath && repoRoot && wsPath.toLowerCase().startsWith(repoRoot.toLowerCase() + '/')) {
+    prefix = wsPath.slice(repoRoot.length + 1) + '/'
+  }
+  for (const change of status.files) {
+    let path = normalize(change.path)
+    if (prefix) {
+      if (!path.toLowerCase().startsWith(prefix.toLowerCase())) continue
+      path = path.slice(prefix.length)
+    }
+    map.set(path, change)
+  }
+  return map
+})
+
+const dirGitChanged = computed<Set<string>>(() => {
+  const dirs = new Set<string>()
+  for (const path of gitStatusMap.value.keys()) {
+    let index = path.lastIndexOf('/')
+    while (index > 0) {
+      const dir = path.slice(0, index)
+      if (dirs.has(dir)) break
+      dirs.add(dir)
+      index = path.lastIndexOf('/', index - 1)
+    }
+  }
+  return dirs
+})
+
+interface GitRowState {
+  code: string
+  cls: string
+  isDir: boolean
+}
+
+function rowGitState(entry: FileEntry): GitRowState | null {
+  if (entry.isDir) {
+    return dirGitChanged.value.has(entry.path) ? { code: '', cls: 'git-dir-changed', isDir: true } : null
+  }
+  const change = gitStatusMap.value.get(entry.path)
+  if (!change) return null
+  const raw = change.conflicted
+    ? '!'
+    : change.untracked
+      ? 'U'
+      : change.worktree !== '.'
+        ? change.worktree
+        : change.index
+  const code = gitStatusLetter(raw)
+  const cls =
+    code === 'A' || code === 'U'
+      ? 'git-added'
+      : code === 'D'
+        ? 'git-deleted'
+        : code === 'R' || code === 'C'
+          ? 'git-renamed'
+          : code === '!'
+            ? 'git-conflict'
+            : 'git-modified'
+  return { code, cls, isDir: false }
+}
+
+function ensureGitStatus() {
+  const state = git.byWorkspace[props.workspaceId]
+  if (!state?.status) void git.refresh(props.workspaceId, true)
+}
+
+let gitRefreshTimer = 0
+watch(
+  () => files.byWorkspace[props.workspaceId]?.gitVersion ?? 0,
+  () => {
+    if (gitRefreshTimer) return
+    gitRefreshTimer = window.setTimeout(() => {
+      gitRefreshTimer = 0
+      void git.refresh(props.workspaceId, true)
+    }, 400)
+  },
+)
+
 onMounted(() => {
   void loadDir('')
+  ensureGitStatus()
 })
 
 onBeforeUnmount(() => {
   if (refreshTimer) window.clearTimeout(refreshTimer)
+  if (gitRefreshTimer) window.clearTimeout(gitRefreshTimer)
 })
 </script>
 
@@ -428,7 +520,10 @@ onBeforeUnmount(() => {
         v-for="row in rows"
         :key="row.entry.path"
         class="tree-row"
-        :class="{ dir: row.entry.isDir, dragging: draggingPath === row.entry.path }"
+        :class="[
+          { dir: row.entry.isDir, dragging: draggingPath === row.entry.path },
+          rowGitState(row.entry)?.cls ?? '',
+        ]"
         :style="{ paddingLeft: 8 + row.depth * 14 + 'px' }"
         :title="row.entry.path"
         draggable="true"
@@ -444,6 +539,12 @@ onBeforeUnmount(() => {
         </span>
         <span v-else class="file-icon" :style="{ color: fileIcon(row.entry).color }">{{ fileIcon(row.entry).char }}</span>
         <span class="row-name ellipsis">{{ row.entry.name }}</span>
+        <span
+          v-if="rowGitState(row.entry)"
+          class="git-badge"
+          :class="rowGitState(row.entry)!.cls"
+          :title="rowGitState(row.entry)!.isDir ? '目录包含 Git 变更' : 'Git 状态'"
+        >{{ rowGitState(row.entry)!.isDir ? '•' : rowGitState(row.entry)!.code }}</span>
       </div>
     </div>
 
@@ -531,6 +632,38 @@ onBeforeUnmount(() => {
 }
 .row-name {
   min-width: 0;
+}
+.git-badge {
+  margin-left: auto;
+  padding: 0 4px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 16px;
+}
+.git-badge.git-modified,
+.tree-row.git-modified .row-name {
+  color: var(--yellow);
+}
+.git-badge.git-added,
+.tree-row.git-added .row-name {
+  color: var(--green);
+}
+.git-badge.git-deleted,
+.tree-row.git-deleted .row-name {
+  color: var(--red);
+}
+.git-badge.git-renamed,
+.tree-row.git-renamed .row-name {
+  color: var(--cyan);
+}
+.git-badge.git-conflict,
+.tree-row.git-conflict .row-name {
+  color: var(--red-text);
+}
+.git-badge.git-dir-changed {
+  color: var(--text-muted);
 }
 .tree-error {
   color: var(--red-text);

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { rpc } from '@/bridge/rpc'
 import { basename, dirname } from '@/utils/format'
+import type { GitHunk } from '@/bridge/contracts'
 
 export type FileMode = 'code' | 'markdown' | 'image' | 'pdf' | 'audio' | 'video' | 'binary'
 
@@ -27,6 +28,16 @@ export interface OpenFile {
   conflict: boolean
 }
 
+export interface DiffGitContext {
+  kind: 'worktree' | 'commit'
+  path: string
+  origPath?: string
+  staged?: boolean
+  untracked?: boolean
+  sha?: string
+  status?: string
+}
+
 export interface DiffTab {
   id: string
   key: string
@@ -40,6 +51,8 @@ export interface DiffTab {
   truncated: boolean
   error: string
   sideBySide: boolean
+  hunks: GitHunk[]
+  gitContext?: DiffGitContext
 }
 
 export interface WorkspaceFilesState {
@@ -313,11 +326,12 @@ export const useFilesStore = defineStore('files', {
       state.activeDiffId = ''
     },
 
-    openDiffTab(wsId: string, key: string, title: string, path: string): DiffTab {
+    openDiffTab(wsId: string, key: string, title: string, path: string, gitContext?: DiffGitContext): DiffTab {
       const state = this.ensure(wsId)
       const existing = state.diffTabs.find((d) => d.key === key)
       if (existing) {
         existing.title = title
+        existing.gitContext = gitContext
         state.activeDiffId = existing.id
         return existing
       }
@@ -334,6 +348,8 @@ export const useFilesStore = defineStore('files', {
         truncated: false,
         error: '',
         sideBySide: true,
+        hunks: [],
+        gitContext,
       }
       state.diffTabs.push(tab)
       const created = state.diffTabs[state.diffTabs.length - 1]

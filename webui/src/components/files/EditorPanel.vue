@@ -1,17 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import { useFilesStore, type DiffTab, type OpenFile } from '@/stores/files'
+import { useGitStore } from '@/stores/git'
 import { useLayoutStore } from '@/stores/layout'
-import { fileUrl, formatBytes } from '@/utils/format'
+import type { GitHunk } from '@/bridge/contracts'
+import { fileUrl, formatBytes, formatRelativeTime } from '@/utils/format'
 import CodeEditor from './CodeEditor.vue'
 import DiffView from './DiffView.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 
 const workspaces = useWorkspacesStore()
 const files = useFilesStore()
+const git = useGitStore()
 const layout = useLayoutStore()
 
 type EditorTabRef = { kind: 'file'; file: OpenFile } | { kind: 'diff'; diff: DiffTab }
@@ -28,6 +31,222 @@ const allTabs = computed<EditorTabRef[]>(() => [
 ])
 
 const tabMenu = ref<{ x: number; y: number; tab: EditorTabRef } | null>(null)
+
+const hunkActions = computed<('stage' | 'unstage' | 'discard')[]>(() => {
+  const diff = activeDiff.value
+  const ctx = diff?.gitContext
+  if (!diff || !ctx || ctx.kind !== 'worktree' || ctx.untracked) return []
+  if ((diff.hunks ?? []).length === 0) return []
+  return ctx.staged ? ['unstage'] : ['stage', 'discard']
+})
+
+async function onHunkAction(payload: { action: 'stage' | 'unstage' | 'discard'; hunkIndex: number }) {
+  const diff = activeDiff.value
+  if (!diff) return
+  if (payload.action === 'discard') {
+    try {
+      await ElMessageBox.confirm('放弃这一处未暂存的更改？此操作不可恢复。', '放弃更改', {
+        confirmButtonText: '放弃更改',
+        cancelButtonText: '取消',
+        type: 'warning',
+      })
+    } catch {
+      return
+    }
+  }
+  const result = await git.applyHunkAction(wsId.value, diff, payload.action, payload.hunkIndex)
+  if (!result.ok) ElMessage.error(result.message || '操作失败')
+}
+
+type LineSelection = { oldStart: number; oldEnd: number; newStart: number; newEnd: number }
+const lineSelection = ref<LineSelection | null>(null)
+
+watch(activeDiff, () => {
+  lineSelection.value = null
+})
+
+// ---------------- 编辑器 Git 装饰与行内 blame ----------------
+
+const fileHunks = ref<GitHunk[]>([])
+const fileAllAdded = ref(false)
+const blameText = ref('')
+const blameLine = ref(0)
+const cursorLine = ref(1)
+let decorationTimer = 0
+let blameTimer = 0
+let decorationSeq = 0
+let blameSeq = 0
+
+function normalizePath(value: string): string {
+  return value.replace(/\\/g, '/').replace(/\/+$/, '')
+}
+
+function repoRelativePath(repoRoot: string, filePath: string): string {
+  const wsPath = normalizePath(workspaces.workspaces.find((w) => w.id === wsId.value)?.path ?? '')
+  const root = normalizePath(repoRoot)
+  let prefix = ''
+  if (wsPath && root && wsPath.toLowerCase().startsWith(root.toLowerCase() + '/')) {
+    prefix = wsPath.slice(root.length + 1) + '/'
+  }
+  return prefix + filePath.replace(/\\/g, '/')
+}
+
+async function ensureRepoRoot(): Promise<string> {
+  const id = wsId.value
+  if (!id) return ''
+  const state = git.ensure(id)
+  if (!state.status) await git.refresh(id, true)
+  return state.status?.isRepo ? state.status.repoRoot ?? '' : ''
+}
+
+function editorIsText(file: OpenFile): boolean {
+  return file.mode === 'code' || (file.mode === 'markdown' && !file.previewMode)
+}
+
+async function refreshFileDecorations() {
+  const seq = ++decorationSeq
+  const file = activeFile.value
+  if (!file || !editorIsText(file)) {
+    fileHunks.value = []
+    fileAllAdded.value = false
+    return
+  }
+  const repoRoot = await ensureRepoRoot()
+  if (seq !== decorationSeq) return
+  if (!repoRoot) {
+    fileHunks.value = []
+    fileAllAdded.value = false
+    return
+  }
+  const relPath = repoRelativePath(repoRoot, file.path)
+  const status = git.byWorkspace[wsId.value]?.status
+  const change = status?.files.find((f) => normalizePath(f.path).toLowerCase() === relPath.toLowerCase())
+  if (change?.untracked) {
+    fileHunks.value = []
+    fileAllAdded.value = true
+    return
+  }
+  try {
+    const res = await rpc.invoke('git.diff', {
+      repoRoot,
+      path: relPath,
+      staged: false,
+      untracked: false,
+    })
+    if (seq !== decorationSeq) return
+    fileHunks.value = res.hunks ?? []
+    fileAllAdded.value = false
+  } catch {
+    if (seq === decorationSeq) {
+      fileHunks.value = []
+      fileAllAdded.value = false
+    }
+  }
+}
+
+function scheduleDecorations() {
+  if (decorationTimer) window.clearTimeout(decorationTimer)
+  decorationTimer = window.setTimeout(() => {
+    decorationTimer = 0
+    void refreshFileDecorations()
+  }, 250)
+}
+
+async function fetchBlame() {
+  const seq = ++blameSeq
+  const file = activeFile.value
+  const line = cursorLine.value
+  if (!file || line < 1 || !editorIsText(file)) {
+    blameText.value = ''
+    blameLine.value = 0
+    return
+  }
+  const repoRoot = await ensureRepoRoot()
+  if (seq !== blameSeq) return
+  if (!repoRoot) {
+    blameText.value = ''
+    blameLine.value = 0
+    return
+  }
+  const relPath = repoRelativePath(repoRoot, file.path)
+  const blame = await git.blameLine(wsId.value, relPath, line)
+  if (seq !== blameSeq) return
+  if (!blame.sha) {
+    blameText.value = ''
+    blameLine.value = 0
+    return
+  }
+  const when = blame.date ? formatRelativeTime(blame.date) : ''
+  blameText.value = `${blame.author}${when ? ', ' + when : ''} · ${blame.sha.slice(0, 7)} · ${blame.summary}`
+  blameLine.value = line
+}
+
+function scheduleBlame() {
+  if (blameTimer) window.clearTimeout(blameTimer)
+  blameTimer = window.setTimeout(() => {
+    blameTimer = 0
+    void fetchBlame()
+  }, 180)
+}
+
+function onCursorLine(line: number) {
+  cursorLine.value = line
+  scheduleBlame()
+}
+
+watch(
+  () => [
+    wsId.value,
+    activeFile.value?.id,
+    activeFile.value?.path,
+    activeFile.value?.savedContent,
+    files.byWorkspace[wsId.value]?.gitVersion ?? 0,
+  ],
+  () => {
+    scheduleDecorations()
+    scheduleBlame()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [wsId.value, activeFile.value?.id, activeFile.value?.path],
+  () => {
+    blameText.value = ''
+    blameLine.value = 0
+    cursorLine.value = 1
+    fileHunks.value = []
+    fileAllAdded.value = false
+  },
+)
+
+function onLineSelection(selection: LineSelection | null) {
+  lineSelection.value = selection
+}
+
+function lineActionLabel(action: 'stage' | 'unstage' | 'discard'): string {
+  return action === 'stage' ? '暂存所选行' : action === 'unstage' ? '取消暂存所选行' : '放弃所选行'
+}
+
+async function onLineAction(action: 'stage' | 'unstage' | 'discard') {
+  const diff = activeDiff.value
+  const selection = lineSelection.value
+  if (!diff || !selection) return
+  if (action === 'discard') {
+    try {
+      await ElMessageBox.confirm('放弃所选行对应的未暂存更改？此操作不可恢复。', '放弃所选行', {
+        confirmButtonText: '放弃更改',
+        cancelButtonText: '取消',
+        type: 'warning',
+      })
+    } catch {
+      return
+    }
+  }
+  const result = await git.applyLinesAction(wsId.value, diff, action, selection)
+  if (result.ok) lineSelection.value = null
+  else ElMessage.error(result.message || '操作失败')
+}
 const dragTab = ref<{ kind: 'file' | 'diff'; id: string } | null>(null)
 const dropHint = ref<{ kind: 'file' | 'diff'; id: string; side: 'before' | 'after' } | null>(null)
 
@@ -239,7 +458,11 @@ function onKeyDown(event: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener('keydown', onKeyDown, true))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown, true)
+  if (decorationTimer) window.clearTimeout(decorationTimer)
+  if (blameTimer) window.clearTimeout(blameTimer)
+})
 </script>
 
 <template>
@@ -311,7 +534,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
       <div class="editor-toolbar">
         <span class="file-path ellipsis" :title="activeDiff.title">{{ activeDiff.title }}</span>
         <span v-if="activeDiff.truncated" class="diff-note">内容较大，仅显示前 512KB</span>
+        <span v-if="lineSelection && hunkActions.length > 0" class="diff-note">已选行：{{ lineSelection.oldStart ? `旧 ${lineSelection.oldStart}-${lineSelection.oldEnd}` : '' }}{{ lineSelection.oldStart && lineSelection.newStart ? ' / ' : '' }}{{ lineSelection.newStart ? `新 ${lineSelection.newStart}-${lineSelection.newEnd}` : '' }}</span>
         <span class="spacer"></span>
+        <template v-if="lineSelection && hunkActions.length > 0">
+          <button
+            v-for="action in hunkActions"
+            :key="action"
+            class="tool-btn"
+            :title="lineActionLabel(action)"
+            @click="onLineAction(action)"
+          >
+            {{ lineActionLabel(action) }}
+          </button>
+        </template>
         <button class="tool-btn" title="切换内联 / 并排视图" @click="toggleDiffSideBySide(activeDiff)">
           {{ activeDiff.sideBySide ? '切换为内联视图' : '切换为并排视图' }}
         </button>
@@ -326,6 +561,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
           :modified="activeDiff.modified"
           :language="activeDiff.language"
           :side-by-side="activeDiff.sideBySide"
+          :hunks="activeDiff.hunks"
+          :hunk-actions="hunkActions"
+          @hunk-action="onHunkAction"
+          @line-selection="onLineSelection"
         />
       </div>
     </template>
@@ -407,7 +646,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
             :language="activeFile.language"
             :eol="activeFile.eol"
             :read-only="activeFile.readOnly"
+            :hunks="fileHunks"
+            :all-added="fileAllAdded"
+            :blame-text="blameText"
+            :blame-line="blameLine"
             @update:model-value="(value: string) => onContentChange(activeFile!, value)"
+            @cursor-line="onCursorLine"
           />
           <div v-else-if="activeFile.mode === 'markdown'" class="md-body" v-html="activeFile.html"></div>
           <div v-else-if="activeFile.mode === 'image'" class="media-wrap">
