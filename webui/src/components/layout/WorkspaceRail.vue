@@ -494,6 +494,40 @@ async function startRename() {
   }
 }
 
+async function changeWorkspacePath() {
+  const ws = workspaces.workspaces.find((w) => w.id === menu.workspaceId)
+  closeMenu()
+  if (!ws) return
+  let next = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      `修改后文件面板与 Git 面板会按新路径重新加载；已打开的编辑器标签与终端不会自动切换。当前路径：${ws.path}`,
+      '修改工作空间路径',
+      {
+        inputValue: ws.path,
+        confirmButtonText: '保存',
+        cancelButtonText: '取消',
+        inputValidator: (value) => (value && value.trim() ? true : '路径不能为空'),
+      },
+    )
+    next = result.value.trim()
+  } catch {
+    return
+  }
+  if (next === ws.path) return
+  try {
+    await workspaces.update(ws.id, { path: next })
+    // 旧路径下的文件树、打开的标签与 Git 状态全部作废，按新路径重新加载
+    delete files.byWorkspace[ws.id]
+    delete git.byWorkspace[ws.id]
+    files.ensure(ws.id)
+    void git.refresh(ws.id)
+    ElMessage.success('工作空间路径已更新')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
 async function removeWorkspace() {
   const ws = workspaces.workspaces.find((w) => w.id === menu.workspaceId)
   closeMenu()
@@ -572,7 +606,7 @@ onBeforeUnmount(() => {
             emoji: !isImageIcon(ws.icon) && !!ws.icon,
             image: isImageIcon(ws.icon),
           }"
-          :style="{ background: ws.color || '#4c8dff' }"
+          :style="ws.icon ? undefined : { background: ws.color || '#4c8dff' }"
         >
           <img
             v-if="isImageIcon(ws.icon)"
@@ -623,6 +657,7 @@ onBeforeUnmount(() => {
     <div v-if="menu.visible" class="ctx-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @mousedown.stop>
       <button @click="openIconEditor">设置图标</button>
       <button @click="startRename">重命名</button>
+      <button @click="changeWorkspacePath">修改路径</button>
       <button class="danger" @click="removeWorkspace">移除工作空间</button>
     </div>
 
@@ -642,7 +677,7 @@ onBeforeUnmount(() => {
               emoji: !isImageIcon(iconEditor.icon) && !!normalizeIcon(iconEditor.icon),
               image: isImageIcon(iconEditor.icon),
             }"
-            :style="{ background: iconEditor.color || '#4c8dff' }"
+            :style="iconEditor.icon ? undefined : { background: iconEditor.color || '#4c8dff' }"
           >
             <img
               v-if="isImageIcon(iconEditor.icon)"
@@ -659,7 +694,7 @@ onBeforeUnmount(() => {
             <div class="icon-preview-name">
               {{ workspaces.workspaces.find((w) => w.id === iconEditor.workspaceId)?.name || '' }}
             </div>
-            <div class="icon-preview-hint">未设置图标时显示名称首字母</div>
+            <div class="icon-preview-hint">未设置图标时显示名称首字母并使用背景颜色</div>
           </div>
         </div>
 
@@ -707,7 +742,7 @@ onBeforeUnmount(() => {
           </span>
         </div>
 
-        <div class="editor-label">背景颜色</div>
+        <div class="editor-label">背景颜色（仅未设置图标时的首字母底色）</div>
         <div class="color-row">
           <button
             v-for="item in colorPresets"
@@ -747,7 +782,7 @@ onBeforeUnmount(() => {
               emoji: !isImageIcon(hoverWs.icon) && !!hoverWs.icon,
               image: isImageIcon(hoverWs.icon),
             }"
-            :style="{ background: hoverWs.color || '#4c8dff' }"
+            :style="hoverWs.icon ? undefined : { background: hoverWs.color || '#4c8dff' }"
           >
             <img
               v-if="isImageIcon(hoverWs.icon)"

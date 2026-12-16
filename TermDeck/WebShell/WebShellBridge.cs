@@ -304,6 +304,9 @@ internal sealed class WebShellBridge : IDisposable
                     ?? throw new InvalidOperationException("工作空间不存在");
                 if (Has(parameters, "name"))
                     workspace.Name = GetString(parameters, "name") ?? workspace.Name;
+                bool pathChanged = Has(parameters, "path");
+                if (pathChanged)
+                    workspace.Path = GetString(parameters, "path") ?? workspace.Path;
                 if (Has(parameters, "color"))
                     workspace.Color = GetString(parameters, "color");
                 if (Has(parameters, "icon"))
@@ -312,7 +315,11 @@ internal sealed class WebShellBridge : IDisposable
                     workspace.ShellId = GetString(parameters, "shellId");
                 if (Has(parameters, "startupCommand"))
                     workspace.StartupCommand = GetString(parameters, "startupCommand");
-                return CoreServices.Workspaces.Update(workspace);
+                Workspace updated = CoreServices.Workspaces.Update(workspace);
+                // 路径变更后重挂文件监听，新终端也会取新路径作为工作目录
+                if (pathChanged)
+                    CoreServices.Watchers.Watch(id, updated.Path);
+                return updated;
             }
 
             case "workspace.scanIcons":

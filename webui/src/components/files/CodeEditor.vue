@@ -27,7 +27,9 @@ let model: monaco.editor.ITextModel | null = null
 let internalChange = false
 let resizeObserver: ResizeObserver | null = null
 let gitDecorationCollection: monaco.editor.IEditorDecorationsCollection | null = null
-let blameDecorationCollection: monaco.editor.IEditorDecorationsCollection | null = null
+let blameWidget: monaco.editor.IContentWidget | null = null
+let blameWidgetNode: HTMLDivElement | null = null
+let blameWidgetVisible = false
 
 function buildGitDecorations(): monaco.editor.IModelDeltaDecoration[] {
   if (!editor) return []
@@ -75,26 +77,45 @@ function refreshGitDecorations() {
   gitDecorationCollection.set(buildGitDecorations())
 }
 
-function refreshBlameDecoration() {
-  if (!blameDecorationCollection || !editor) return
+// blame 用浮动 content widget 显示在光标行行尾，不参与排版，
+// 避免开自动换行时把 blame 折到下一行、顶推正文内容
+function createBlameWidget(): monaco.editor.IContentWidget {
+  const domNode = document.createElement('div')
+  domNode.className = 'git-blame-float'
+  domNode.style.display = 'none'
+  blameWidgetNode = domNode
+  return {
+    getId: () => 'termdeck.git.blameFloat',
+    getDomNode: () => domNode,
+    getPosition: () => {
+      if (!blameWidgetVisible || !editor) return null
+      const position = editor.getPosition()
+      const currentModel = editor.getModel()
+      if (!position || !currentModel) return null
+      const line = Math.min(position.lineNumber, currentModel.getLineCount())
+      return {
+        position: { lineNumber: line, column: currentModel.getLineMaxColumn(line) },
+        preference: [monaco.editor.ContentWidgetPositionPreference.EXACT],
+      }
+    },
+  }
+}
+
+function refreshBlameWidget() {
+  if (!blameWidget || !editor || !blameWidgetNode) return
   const position = editor.getPosition()
   const currentModel = editor.getModel()
   const text = props.blameText ?? ''
-  if (!text || !position || !currentModel || position.lineNumber !== props.blameLine) {
-    blameDecorationCollection.clear()
-    return
+  const show = !!text && !!position && !!currentModel && position.lineNumber === props.blameLine
+  if (show) {
+    blameWidgetNode.textContent = text
+    blameWidgetNode.style.display = 'block'
+    blameWidgetVisible = true
+  } else {
+    blameWidgetNode.style.display = 'none'
+    blameWidgetVisible = false
   }
-  const line = Math.min(position.lineNumber, currentModel.getLineCount())
-  const column = currentModel.getLineMaxColumn(line)
-  blameDecorationCollection.set([
-    {
-      range: new monaco.Range(line, column, line, column),
-      options: {
-        after: { content: '  ' + text, inlineClassName: 'git-inline-blame' },
-        showIfCollapsed: true,
-      },
-    },
-  ])
+  editor.layoutContentWidget(blameWidget)
 }
 
 onMounted(() => {
@@ -132,10 +153,11 @@ onMounted(() => {
     emit('update:modelValue', editor.getValue())
   })
   gitDecorationCollection = editor.createDecorationsCollection(buildGitDecorations())
-  blameDecorationCollection = editor.createDecorationsCollection([])
+  blameWidget = createBlameWidget()
+  editor.addContentWidget(blameWidget)
   editor.onDidChangeCursorPosition((event) => {
     emit('cursor-line', event.position.lineNumber)
-    refreshBlameDecoration()
+    refreshBlameWidget()
   })
   emit('cursor-line', editor.getPosition()?.lineNumber ?? 1)
   resizeObserver = new ResizeObserver(() => editor?.layout())
@@ -156,7 +178,7 @@ watch(
       internalChange = false
     }
     refreshGitDecorations()
-    refreshBlameDecoration()
+    refreshBlameWidget()
   },
 )
 
@@ -167,7 +189,7 @@ watch(
 
 watch(
   () => [props.blameText, props.blameLine],
-  () => refreshBlameDecoration(),
+  () => refreshBlameWidget(),
 )
 
 watch(
@@ -215,8 +237,12 @@ onBeforeUnmount(() => {
   resizeObserver = null
   gitDecorationCollection?.clear()
   gitDecorationCollection = null
-  blameDecorationCollection?.clear()
-  blameDecorationCollection = null
+  if (blameWidget && editor) {
+    editor.removeContentWidget(blameWidget)
+    blameWidgetVisible = false
+  }
+  blameWidget = null
+  blameWidgetNode = null
   editor?.dispose()
   editor = null
   model?.dispose()
@@ -257,10 +283,16 @@ onBeforeUnmount(() => {
 .git-gutter-deleted {
   border-left: 3px solid #f85149;
 }
-.git-inline-blame {
+.git-blame-float {
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 480px;
+  padding: 0 4px;
   color: var(--text-muted);
   font-style: italic;
   font-size: 11.5px;
-  opacity: 0.85;
+  background: color-mix(in srgb, var(--bg-editor) 72%, transparent);
 }
 </style>

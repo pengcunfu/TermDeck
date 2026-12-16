@@ -83,7 +83,9 @@ internal sealed class WebResourceServer : IDisposable
                 return;
             }
 
-            FileStream stream = new(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            // 带 FileShare.Delete：预览持有句柄期间不阻塞其他进程（或本进程）删除文件
+            FileStream stream = new(full, FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Write | FileShare.Delete);
             long length = stream.Length;
             string contentType = FileTypeDetector.GetContentType(full);
 

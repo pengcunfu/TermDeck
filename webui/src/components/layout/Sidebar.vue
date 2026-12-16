@@ -13,6 +13,8 @@ const workspaces = useWorkspacesStore()
 const git = useGitStore()
 
 const wsId = computed(() => workspaces.activeId)
+// 路径变化时通过 key 重建文件树，避免残留旧路径的目录缓存
+const wsPath = computed(() => workspaces.workspaces.find((w) => w.id === wsId.value)?.path ?? '')
 
 const gitChangeCount = computed(() => {
   if (!wsId.value) return 0
@@ -86,7 +88,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="sidebar-body">
       <template v-if="wsId">
-        <FileTree v-show="layout.sidebarTab === 'files'" :key="'ft-' + wsId" :workspace-id="wsId" />
+        <FileTree v-show="layout.sidebarTab === 'files'" :key="'ft-' + wsId + '-' + wsPath" :workspace-id="wsId" />
         <GitPanel v-if="layout.sidebarTab === 'git'" :key="'git-' + wsId" :workspace-id="wsId" />
         <ClaudeSessionsPanel
           v-if="layout.sidebarTab === 'sessions'"

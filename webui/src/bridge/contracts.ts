@@ -244,7 +244,7 @@ export interface Api {
   'workspace.pickFolder': { params?: undefined; result: { path?: string } }
   'workspace.add': { params: { path: string; name?: string }; result: Workspace }
   'workspace.update': {
-    params: { id: string; name?: string; color?: string; icon?: string; shellId?: string; startupCommand?: string }
+    params: { id: string; name?: string; path?: string; color?: string; icon?: string; shellId?: string; startupCommand?: string }
     result: Workspace
   }
   'workspace.pickIcon': { params?: { workspaceId?: string }; result: { icon?: string } }

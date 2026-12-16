@@ -123,6 +123,19 @@ public sealed class WorkspaceService
             string? oldIcon = item.Icon;
             if (!string.IsNullOrWhiteSpace(updated.Name))
                 item.Name = updated.Name.Trim();
+            if (!string.IsNullOrWhiteSpace(updated.Path))
+            {
+                string full = NormalizePath(updated.Path);
+                if (string.IsNullOrWhiteSpace(full) || !Directory.Exists(full))
+                    throw new InvalidOperationException("目录不存在：" + updated.Path);
+                Workspace? duplicate = _items.FirstOrDefault(w => w.Id != item.Id && string.Equals(
+                    Path.GetFullPath(w.Path).TrimEnd('\\', '/'),
+                    full,
+                    StringComparison.OrdinalIgnoreCase));
+                if (duplicate is not null)
+                    throw new InvalidOperationException("该目录已添加为工作空间「" + duplicate.Name + "」");
+                item.Path = full;
+            }
             item.Color = string.IsNullOrWhiteSpace(updated.Color) ? item.Color : updated.Color;
             item.Icon = WorkspaceIcon.Normalize(updated.Icon);
             item.ShellId = string.IsNullOrWhiteSpace(updated.ShellId) ? null : updated.ShellId;
