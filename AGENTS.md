@@ -16,7 +16,7 @@
 
 1. 前后端契约改动必须两处同步：`webui/src/bridge/contracts.ts` 与 `TermDeck/WebShell/WebShellBridge.cs` 的 `DispatchAsync` switch。
 2. Makefile 保持纯 ASCII（`LC_ALL=C grep -c '[^ -~	]' Makefile` 必须为 0）。
-3. 版本三处同改：根 `VERSION`、`TermDeck/TermDeck.csproj` 的 `<Version>`、`CHANGELOG.md` 顶部条目；`make verify` 校验。
+3. 版本三处同改：根 `VERSION`、`TermDeck/TermDeck.csproj` 的 `<Version>`、`CHANGELOG.md` 顶部条目；`make verify` 校验。每次程序更新（含 `make upgrade` / `bump-version` 生成的版本）都必须在 `CHANGELOG.md` 顶部条目写明本次用户可见的「新增 / 修复 / 变更」，禁止只写「常规升级发布」之类占位，提交前补全为实际内容。
 4. 中文提交信息，不附加任何 AI 署名。
 5. 终端安全相关改动（ConPTY 启动参数、进程树回收、路径越界校验）必须跑 `make test`；`STARTF_USESTDHANDLES` + 空句柄是子进程挂接伪控制台的必要条件，不要删。
 6. Git 命令一律走 `GitCli`（串行、超时、`-z`、`core.quotepath=false`），不要在别处直接 `Process.Start("git")`。
