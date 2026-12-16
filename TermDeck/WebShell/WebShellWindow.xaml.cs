@@ -32,9 +32,20 @@ public partial class WebShellWindow : Window
     private string? _lastFailure;
     private bool _restoreMaximized;
     private DispatcherTimer? _saveStateTimer;
+    private readonly SystemNotifier _notifier = new();
+    private string? _lastNotifySessionId;
 
     private const uint FlashAll = 0x00000003;
     private const uint FlashTimerNoForeground = 0x0000000C;
+    private const int SW_RESTORE = 9;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FlashWindowInfo
@@ -73,6 +84,7 @@ public partial class WebShellWindow : Window
 
         LocationChanged += (_, _) => ScheduleSaveWindowState();
         SizeChanged += (_, _) => ScheduleSaveWindowState();
+        _notifier.Clicked += OnNotificationClicked;
     }
 
     private void RestoreOrCenter()
@@ -196,11 +208,13 @@ public partial class WebShellWindow : Window
         Close();
     }
 
-    /// <summary>Claude Code 需要确认或运行完成时：不在前台则闪烁任务栏，并播放提示音。</summary>
-    public void NotifyWindow(string kind, string title, string body)
+    /// <summary>Claude Code 需要确认或运行完成时：发系统通知，不在前台则闪烁任务栏，并播放提示音。</summary>
+    public void NotifyWindow(string kind, string title, string body, string? sessionId = null)
     {
+        _lastNotifySessionId = sessionId;
         if (!IsActive || WindowState == WindowState.Minimized)
             FlashTaskbar();
+        _notifier.Show(kind, title, body);
         try
         {
             if (string.Equals(kind, "attention", StringComparison.OrdinalIgnoreCase))
@@ -212,6 +226,31 @@ public partial class WebShellWindow : Window
         {
             // 无音频设备等情况忽略
         }
+    }
+
+    /// <summary>点击系统通知：把窗口带到前台，并让前端跳转到对应的终端窗格。</summary>
+    private void OnNotificationClicked()
+    {
+        ActivateFromNotification();
+        if (!string.IsNullOrEmpty(_lastNotifySessionId))
+            _bridge?.PostEvent("window.notificationClicked", new { sessionId = _lastNotifySessionId });
+    }
+
+    private void ActivateFromNotification()
+    {
+        IntPtr handle = new WindowInteropHelper(this).Handle;
+        if (WindowState == WindowState.Minimized)
+        {
+            if (handle != IntPtr.Zero)
+                ShowWindow(handle, SW_RESTORE);
+            else
+                WindowState = WindowState.Normal;
+        }
+        Show();
+        Activate();
+        if (handle != IntPtr.Zero)
+            SetForegroundWindow(handle);
+        StopTaskbarFlash();
     }
 
     private void FlashTaskbar()
@@ -460,6 +499,8 @@ public partial class WebShellWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _notifier.Clicked -= OnNotificationClicked;
+        _notifier.Dispose();
         if (_environmentHeld)
         {
             WebView2EnvironmentFactory.Release();

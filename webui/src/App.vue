@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { useAppStore } from '@/stores/app'
@@ -160,6 +160,22 @@ function onWindowFocus() {
   if (workspaces.activeId) terminals.acknowledgeVisible(workspaces.activeId)
 }
 
+/** 点击系统通知后跳转到对应的终端窗格（切换工作空间与标签，并聚焦该窗格）。 */
+async function jumpToSession(sessionId: string) {
+  const target = terminals.locateSession(sessionId)
+  if (!target) return
+  if (workspaces.activeId !== target.wsId) workspaces.setActive(target.wsId)
+  terminals.setActiveTab(target.wsId, target.tabId)
+  terminals.setFocusedPane(target.wsId, target.paneId)
+  await activateWorkspace(target.wsId)
+  terminals.acknowledgePane(target.paneId)
+  await nextTick()
+  const pane = document.querySelector<HTMLElement>(
+    `.term-pane[data-pane-id="${CSS.escape(target.paneId)}"]`,
+  )
+  pane?.querySelector<HTMLElement>('.xterm-helper-textarea')?.focus()
+}
+
 onMounted(async () => {
   terminals.bindEvents()
   files.bindEvents()
@@ -169,6 +185,9 @@ onMounted(async () => {
   })
   rpc.on('window.closeRequested', (payload) => {
     void onCloseRequested(payload)
+  })
+  rpc.on('window.notificationClicked', ({ sessionId }) => {
+    if (sessionId) void jumpToSession(sessionId)
   })
   window.addEventListener('focus', onWindowFocus)
   window.addEventListener('keydown', onGlobalKeyDown, true)

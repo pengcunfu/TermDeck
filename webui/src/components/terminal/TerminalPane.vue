@@ -403,7 +403,12 @@ watch(
 watch(
   () => props.focused,
   (focused) => {
-    if (focused) nextTick(() => scheduleFit(true))
+    if (focused) {
+      nextTick(() => {
+        scheduleFit(true)
+        term?.focus()
+      })
+    }
   },
 )
 
@@ -434,6 +439,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="term-pane"
+    :data-pane-id="leaf.id"
     :class="{
       focused,
       'drag-over': dragOver,

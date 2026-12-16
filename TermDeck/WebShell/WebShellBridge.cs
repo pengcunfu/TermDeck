@@ -255,7 +255,8 @@ internal sealed class WebShellBridge : IDisposable
                 string kind = GetString(parameters, "kind") ?? "done";
                 string title = GetString(parameters, "title") ?? "";
                 string body = GetString(parameters, "body") ?? "";
-                _window.NotifyWindow(kind, title, body);
+                string? sessionId = GetString(parameters, "sessionId");
+                _window.NotifyWindow(kind, title, body, sessionId);
                 return new { ok = true };
             }
 

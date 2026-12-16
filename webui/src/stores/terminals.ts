@@ -1,5 +1,4 @@
 import { defineStore } from 'pinia'
-import { ElNotification } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { base64ToBytes } from '@/utils/base64'
 import type { TerminalSessionInfo } from '@/bridge/contracts'
@@ -127,6 +126,11 @@ function walkLeaves(node: PaneNode, visit: (leaf: PaneLeaf) => void) {
     walkLeaves(node.first, visit)
     walkLeaves(node.second, visit)
   }
+}
+
+function findLeafIdBySession(node: PaneNode, sessionId: string): string | null {
+  if (node.type === 'leaf') return node.sessionId === sessionId ? node.id : null
+  return findLeafIdBySession(node.first, sessionId) ?? findLeafIdBySession(node.second, sessionId)
 }
 
 /** 汇总一个节点（标签 / 工作空间）的 Claude 状态，优先级：需要确认 > 运行中 > 已完成。 */
@@ -313,14 +317,18 @@ export const useTerminalsStore = defineStore('terminals', {
       const body = displayMessage
         ? `${paneName}：${displayMessage}`
         : `${ws?.name ? `${ws.name} · ` : ''}${paneName}`
-      void rpc.invoke('window.notify', { kind: state, title, body }).catch(() => {})
-      ElNotification({
-        title,
-        message: body,
-        type: state === 'attention' ? 'warning' : 'success',
-        duration: state === 'attention' ? 6000 : 4000,
-        position: 'bottom-right',
-      })
+      void rpc.invoke('window.notify', { kind: state, title, body, sessionId }).catch(() => {})
+    },
+
+    /** 按终端会话 id 定位所在的窗格，供系统通知点击后跳转。 */
+    locateSession(sessionId: string): { wsId: string; tabId: string; paneId: string } | null {
+      for (const [wsId, ws] of Object.entries(this.byWorkspace)) {
+        for (const tab of ws.tabs) {
+          const paneId = findLeafIdBySession(tab.root, sessionId)
+          if (paneId) return { wsId, tabId: tab.id, paneId }
+        }
+      }
+      return null
     },
 
     acknowledgePane(paneId: string) {

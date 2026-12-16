@@ -234,7 +234,7 @@ export interface Api {
   'window.drag': { params?: undefined; result: { ok: boolean } }
   'window.resize': { params: { edge: 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se' }; result: { ok: boolean } }
   'window.notify': {
-    params: { kind: 'attention' | 'done'; title: string; body?: string }
+    params: { kind: 'attention' | 'done'; title: string; body?: string; sessionId?: string }
     result: { ok: boolean }
   }
   'system.openExternal': { params: { target: string }; result: { ok: boolean } }
@@ -415,4 +415,5 @@ export interface EventMap {
   'files.changed': { workspaceId: string; dirs: string[]; full: boolean; git: boolean }
   'window.stateChanged': { state: string; maximized: boolean }
   'window.closeRequested': { runningCount: number }
+  'window.notificationClicked': { sessionId?: string }
 }
