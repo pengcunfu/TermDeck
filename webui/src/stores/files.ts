@@ -8,6 +8,12 @@ export type FileMode = 'code' | 'markdown' | 'image' | 'pdf' | 'audio' | 'video'
 export interface OpenFile {
   id: string
   path: string
+  /** 文件来源：workspace 为工作空间内文件，skill 为 Claude 技能目录内的文件。 */
+  origin?: 'workspace' | 'skill'
+  skillSource?: 'user' | 'project'
+  skillDirName?: string
+  /** 展示在标签提示与工具栏中的完整路径（技能文件使用绝对路径）。 */
+  displayPath?: string
   name: string
   kind: string
   language: string
@@ -136,6 +142,13 @@ export const useFilesStore = defineStore('files', {
           }
         }
         for (const file of state.openFiles) {
+          if (file.origin === 'skill') {
+            if (file.skillSource !== 'project') continue
+            if (!full && !dirs.some((d) => d === '.claude' || d.startsWith('.claude/'))) continue
+            if (file.loading || file.saving || this.isDirty(file)) continue
+            void this.reloadFile(workspaceId, file.id)
+            continue
+          }
           const parent = dirname(file.path)
           if (!full && !dirs.includes(parent)) continue
           if (file.loading || file.saving) continue
@@ -145,6 +158,15 @@ export const useFilesStore = defineStore('files', {
             continue
           }
           void this.reloadFile(workspaceId, file.id)
+        }
+      })
+      rpc.on('claudeSkills.changed', () => {
+        for (const [wsId, state] of Object.entries(this.byWorkspace)) {
+          for (const file of state.openFiles) {
+            if (file.origin !== 'skill' || file.skillSource !== 'user') continue
+            if (file.loading || file.saving || this.isDirty(file)) continue
+            void this.reloadFile(wsId, file.id)
+          }
         }
       })
     },
@@ -199,12 +221,87 @@ export const useFilesStore = defineStore('files', {
       await this.loadFile(wsId, file.id)
     },
 
+    /** 在编辑器中打开 Claude 技能目录内的文件（可编辑，保存走 claudeSkills.write）。 */
+    async openSkillFile(
+      wsId: string,
+      target: { source: 'user' | 'project'; dirName: string; path: string; displayPath?: string },
+    ) {
+      const state = this.ensure(wsId)
+      const existing = state.openFiles.find(
+        (f) =>
+          f.origin === 'skill' &&
+          f.skillSource === target.source &&
+          f.skillDirName === target.dirName &&
+          f.path === target.path,
+      )
+      if (existing) {
+        if (target.displayPath) existing.displayPath = target.displayPath
+        state.activeId = existing.id
+        state.activeDiffId = ''
+        return
+      }
+      const file: OpenFile = {
+        id: newId(),
+        path: target.path,
+        origin: 'skill',
+        skillSource: target.source,
+        skillDirName: target.dirName,
+        displayPath: target.displayPath,
+        name: basename(target.path),
+        kind: 'text',
+        language: 'plaintext',
+        content: '',
+        savedContent: '',
+        encoding: 'utf-8',
+        eol: 'lf',
+        mtimeMs: 0,
+        readOnly: false,
+        truncated: false,
+        loading: true,
+        saving: false,
+        mode: 'code',
+        previewMode: false,
+        html: '',
+        externalChanged: false,
+        conflict: false,
+      }
+      state.openFiles.push(file)
+      state.activeId = file.id
+      state.activeDiffId = ''
+      await this.loadFile(wsId, file.id)
+    },
+
     async loadFile(wsId: string, fileId: string) {
       const file = this.byWorkspace[wsId]?.openFiles.find((f) => f.id === fileId)
       if (!file) return
       file.loading = true
       file.error = undefined
       try {
+        if (file.origin === 'skill') {
+          const res = await rpc.invoke('claudeSkills.read', {
+            workspaceId: wsId,
+            source: file.skillSource ?? 'user',
+            dirName: file.skillDirName ?? '',
+            path: file.path,
+          })
+          file.kind = res.kind
+          file.language = res.language
+          file.mtimeMs = res.mtimeMs
+          file.truncated = res.truncated
+          file.mode = modeFromResult(res.kind, res.isBinary)
+          file.content = res.content ?? ''
+          file.savedContent = file.content
+          file.encoding = res.encoding || 'utf-8'
+          file.eol = res.eol || 'lf'
+          file.readOnly = res.isBinary || res.truncated || file.mode === 'binary'
+          file.externalChanged = false
+          file.conflict = false
+          file.html = ''
+          if (file.mode === 'markdown' && file.previewMode) {
+            await this.renderMarkdown(wsId, fileId)
+          }
+          return
+        }
         const res = await rpc.invoke('files.read', { workspaceId: wsId, path: file.path })
         file.kind = res.kind
         file.language = res.language
@@ -276,14 +373,26 @@ export const useFilesStore = defineStore('files', {
       if (!this.isDirty(file) && !file.externalChanged) return { ok: true, conflict: false, message: '' }
       file.saving = true
       try {
-        const res = await rpc.invoke('files.write', {
-          workspaceId: wsId,
-          path: file.path,
-          content: file.content,
-          encoding: file.encoding,
-          eol: file.eol,
-          expectedMtimeMs: force ? undefined : file.mtimeMs,
-        })
+        const res =
+          file.origin === 'skill'
+            ? await rpc.invoke('claudeSkills.write', {
+                workspaceId: wsId,
+                source: file.skillSource ?? 'user',
+                dirName: file.skillDirName ?? '',
+                path: file.path,
+                content: file.content,
+                encoding: file.encoding,
+                eol: file.eol,
+                expectedMtimeMs: force ? undefined : file.mtimeMs,
+              })
+            : await rpc.invoke('files.write', {
+                workspaceId: wsId,
+                path: file.path,
+                content: file.content,
+                encoding: file.encoding,
+                eol: file.eol,
+                expectedMtimeMs: force ? undefined : file.mtimeMs,
+              })
         if (res.ok) {
           file.savedContent = file.content
           file.mtimeMs = res.mtimeMs
@@ -389,6 +498,7 @@ export const useFilesStore = defineStore('files', {
       const matches = (p: string) => p === oldPath || p.startsWith(oldPath + '/')
       const remap = (p: string) => newPath + p.slice(oldPath.length)
       for (const file of state.openFiles) {
+        if (file.origin === 'skill') continue
         if (matches(file.path)) {
           file.path = remap(file.path)
           file.name = basename(file.path)
@@ -404,7 +514,7 @@ export const useFilesStore = defineStore('files', {
       const state = this.byWorkspace[wsId]
       if (!state) return
       const matches = (p: string) => p === targetPath || p.startsWith(targetPath + '/')
-      const fileIds = state.openFiles.filter((f) => matches(f.path)).map((f) => f.id)
+      const fileIds = state.openFiles.filter((f) => f.origin !== 'skill' && matches(f.path)).map((f) => f.id)
       for (const id of fileIds) this.closeFile(wsId, id)
       const diffIds = state.diffTabs.filter((d) => matches(d.path)).map((d) => d.id)
       for (const id of diffIds) this.closeDiffTab(wsId, id)
@@ -442,13 +552,14 @@ export const useFilesStore = defineStore('files', {
         }
       }
       const active = state.openFiles.find((f) => f.id === state.activeId)
+      const workspaceFiles = state.openFiles.filter((f) => f.origin !== 'skill')
       const previewFlags: Record<string, boolean> = {}
-      for (const f of state.openFiles) {
+      for (const f of workspaceFiles) {
         if (f.previewMode) previewFlags[f.path] = true
       }
       return {
-        openPaths: state.openFiles.map((f) => f.path),
-        activePath: active?.path,
+        openPaths: workspaceFiles.map((f) => f.path),
+        activePath: active && active.origin !== 'skill' ? active.path : undefined,
         previewFlags,
       }
     },

@@ -216,6 +216,58 @@ export interface MakefileInfo {
   targets: MakefileTargetInfo[]
 }
 
+export interface ClaudeSkillFileInfo {
+  path: string
+  size: number
+  isMarkdown: boolean
+}
+
+export interface ClaudeSkillInfo {
+  id: string
+  name: string
+  description: string
+  source: 'user' | 'project'
+  dirName: string
+  directoryPath: string
+  updatedAt: string
+  files: ClaudeSkillFileInfo[]
+}
+
+export interface ClaudeSkillContent {
+  path: string
+  kind: string
+  language: string
+  encoding: string
+  eol: string
+  content: string
+  isBinary: boolean
+  isMarkdown: boolean
+  truncated: boolean
+  size: number
+  mtimeMs: number
+}
+
+export interface ClaudeSkillSyncStatus {
+  sourceDir: string
+  backupDir: string
+  sourceExists: boolean
+  backupExists: boolean
+  watching: boolean
+  syncing: boolean
+  syncedAt?: string
+  fileCount: number
+  lastError?: string
+}
+
+export interface ClaudeSkillSyncResult {
+  ok: boolean
+  copied: number
+  deleted: number
+  fileCount: number
+  syncedAt?: string
+  error?: string
+}
+
 export interface AppInfo {
   name: string
   version: string
@@ -388,6 +440,35 @@ export interface Api {
 
   'makefile.list': { params: { workspaceId: string }; result: MakefileInfo }
 
+  'claudeSkills.list': {
+    params: { workspaceId?: string }
+    result: { skills: ClaudeSkillInfo[] }
+  }
+  'claudeSkills.read': {
+    params: { workspaceId?: string; source: 'user' | 'project'; dirName: string; path?: string }
+    result: ClaudeSkillContent
+  }
+  'claudeSkills.write': {
+    params: {
+      workspaceId?: string
+      source: 'user' | 'project'
+      dirName: string
+      path: string
+      content: string
+      encoding: string
+      eol: string
+      expectedMtimeMs?: number
+    }
+    result: FileWriteResult
+  }
+  'claudeSkills.syncStatus': { params?: undefined; result: ClaudeSkillSyncStatus }
+  'claudeSkills.syncNow': { params?: undefined; result: ClaudeSkillSyncResult }
+  'claudeSkills.restore': { params?: undefined; result: ClaudeSkillSyncResult }
+  'claudeSkills.reveal': {
+    params: { workspaceId?: string; source: 'user' | 'project'; dirName: string; path?: string; mode?: 'default' | 'vscode' | 'reveal' }
+    result: { ok: boolean }
+  }
+
   'session.load': { params?: undefined; result: { data?: string } }
   'session.save': { params: { data: string }; result: { ok: boolean } }
   'log.error': {
@@ -413,6 +494,7 @@ export interface EventMap {
     claudeSessionId?: string
   }
   'files.changed': { workspaceId: string; dirs: string[]; full: boolean; git: boolean }
+  'claudeSkills.changed': { syncedAt?: string }
   'window.stateChanged': { state: string; maximized: boolean }
   'window.closeRequested': { runningCount: number }
   'window.notificationClicked': { sessionId?: string }

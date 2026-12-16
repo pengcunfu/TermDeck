@@ -223,7 +223,9 @@ onMounted(async () => {
             ? 'sessions'
             : session.layout.sidebarTab === 'makefile'
               ? 'makefile'
-              : 'files'
+              : session.layout.sidebarTab === 'skills'
+                ? 'skills'
+                : 'files'
       if (typeof session.layout.editorVisible === 'boolean') layout.editorVisible = session.layout.editorVisible
       if (typeof session.layout.wordWrap === 'boolean') layout.setWordWrap(session.layout.wordWrap)
       if (session.layout.theme === 'light' || session.layout.theme === 'dark') layout.applyTheme(session.layout.theme)

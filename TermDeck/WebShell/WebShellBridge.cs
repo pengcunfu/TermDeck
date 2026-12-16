@@ -52,6 +52,7 @@ internal sealed class WebShellBridge : IDisposable
         CoreServices.Terminals.DataReceived += OnTerminalData;
         CoreServices.Terminals.SessionExited += OnTerminalExited;
         CoreServices.Watchers.Changed += OnFilesChanged;
+        CoreServices.ClaudeSkills.Changed += OnClaudeSkillsChanged;
         _claudeEvents = new ClaudeEventWatcher();
         _claudeEvents.StatusChanged += OnClaudeStatus;
         foreach (Workspace workspace in CoreServices.Workspaces.List())
@@ -132,6 +133,11 @@ internal sealed class WebShellBridge : IDisposable
             full = change.Full,
             git = change.Git,
         });
+    }
+
+    private void OnClaudeSkillsChanged(string? syncedAt)
+    {
+        PostEvent("claudeSkills.changed", new { syncedAt });
     }
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -899,6 +905,66 @@ internal sealed class WebShellBridge : IDisposable
                 return CoreServices.Makefiles.List(root);
             }
 
+            // ---------------- claude skills ----------------
+
+            case "claudeSkills.list":
+            {
+                string? workspacePath = OptionalWorkspacePath(parameters);
+                return new { skills = CoreServices.ClaudeSkills.List(workspacePath) };
+            }
+
+            case "claudeSkills.read":
+            {
+                string? workspacePath = OptionalWorkspacePath(parameters);
+                string source = GetString(parameters, "source") ?? "user";
+                string dirName = GetString(parameters, "dirName") ?? "";
+                string? path = GetString(parameters, "path");
+                return CoreServices.ClaudeSkills.Read(workspacePath, source, dirName, path);
+            }
+
+            case "claudeSkills.write":
+            {
+                string? workspacePath = OptionalWorkspacePath(parameters);
+                string source = GetString(parameters, "source") ?? "user";
+                string dirName = GetString(parameters, "dirName") ?? "";
+                string path = GetString(parameters, "path") ?? "";
+                string content = GetString(parameters, "content") ?? "";
+                string encoding = GetString(parameters, "encoding") ?? "utf-8";
+                string eol = GetString(parameters, "eol") ?? "lf";
+                double? expected = GetDouble(parameters, "expectedMtimeMs");
+                return CoreServices.ClaudeSkills.Write(
+                    workspacePath, source, dirName, path, content, encoding, eol, expected);
+            }
+
+            case "claudeSkills.syncStatus":
+                return CoreServices.ClaudeSkills.GetSyncStatus();
+
+            case "claudeSkills.syncNow":
+                return CoreServices.ClaudeSkills.SyncNow();
+
+            case "claudeSkills.restore":
+                return CoreServices.ClaudeSkills.RestoreFromBackup();
+
+            case "claudeSkills.reveal":
+            {
+                string? workspacePath = OptionalWorkspacePath(parameters);
+                string source = GetString(parameters, "source") ?? "user";
+                string dirName = GetString(parameters, "dirName") ?? "";
+                string? path = GetString(parameters, "path");
+                string skillDirectory = CoreServices.ClaudeSkills.ResolveSkillDirectory(workspacePath, source, dirName);
+                string target = string.IsNullOrWhiteSpace(path)
+                    ? skillDirectory
+                    : WorkspaceFileService.ResolvePath(skillDirectory, path);
+                string mode = GetString(parameters, "mode") ?? "reveal";
+                if (mode == "vscode")
+                    WorkspaceFileService.OpenWithVsCode(target);
+                else if (mode == "default")
+                    WorkspaceFileService.OpenExternal(target);
+                else
+                    WorkspaceFileService.RevealInExplorer(target);
+                return new { ok = true };
+            }
+
             case "session.load":
                 return new { data = CoreServices.Session.LoadRaw() };
 
@@ -925,6 +991,15 @@ internal sealed class WebShellBridge : IDisposable
         Workspace workspace = CoreServices.Workspaces.Get(workspaceId)
             ?? throw new InvalidOperationException("工作空间不存在");
         return (workspace.Path, workspace);
+    }
+
+    /// <summary>可选的工作空间路径：未传 workspaceId 或工作空间不存在时返回 null。</summary>
+    private static string? OptionalWorkspacePath(JsonElement? parameters)
+    {
+        string? workspaceId = GetString(parameters, "workspaceId");
+        if (string.IsNullOrWhiteSpace(workspaceId))
+            return null;
+        return CoreServices.Workspaces.Get(workspaceId)?.Path;
     }
 
     private static string RequireRepoRoot(JsonElement? parameters)
@@ -1056,6 +1131,7 @@ internal sealed class WebShellBridge : IDisposable
         CoreServices.Terminals.DataReceived -= OnTerminalData;
         CoreServices.Terminals.SessionExited -= OnTerminalExited;
         CoreServices.Watchers.Changed -= OnFilesChanged;
+        CoreServices.ClaudeSkills.Changed -= OnClaudeSkillsChanged;
         _claudeEvents.StatusChanged -= OnClaudeStatus;
         _claudeEvents.Dispose();
     }

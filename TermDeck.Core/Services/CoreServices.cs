@@ -19,6 +19,7 @@ public static class CoreServices
     public static SessionStore Session { get; private set; } = null!;
     public static WindowStateStore WindowStates { get; private set; } = null!;
     public static ClaudeSessionService ClaudeSessions { get; private set; } = null!;
+    public static ClaudeSkillService ClaudeSkills { get; private set; } = null!;
     public static MakefileService Makefiles { get; private set; } = null!;
 
     public static void Initialize()
@@ -33,11 +34,13 @@ public static class CoreServices
         Session = new SessionStore();
         WindowStates = new WindowStateStore();
         ClaudeSessions = new ClaudeSessionService();
+        ClaudeSkills = new ClaudeSkillService();
         Makefiles = new MakefileService();
     }
 
     public static void Shutdown()
     {
+        try { ClaudeSkills?.Dispose(); } catch { }
         try { Watchers?.Dispose(); } catch { }
         try { Terminals?.Dispose(); } catch { }
     }

@@ -133,7 +133,7 @@ function editorIsText(file: OpenFile): boolean {
 async function refreshFileDecorations() {
   const seq = ++decorationSeq
   const file = activeFile.value
-  if (!file || !editorIsText(file)) {
+  if (!file || file.origin === 'skill' || !editorIsText(file)) {
     fileHunks.value = []
     fileAllAdded.value = false
     return
@@ -183,7 +183,7 @@ async function fetchBlame() {
   const seq = ++blameSeq
   const file = activeFile.value
   const line = cursorLine.value
-  if (!file || line < 1 || !editorIsText(file)) {
+  if (!file || file.origin === 'skill' || line < 1 || !editorIsText(file)) {
     blameText.value = ''
     blameLine.value = 0
     return
@@ -459,6 +459,20 @@ function togglePreview(file: OpenFile) {
 }
 
 function openExternal(file: OpenFile, mode: 'default' | 'vscode' | 'reveal') {
+  if (file.origin === 'skill') {
+    void rpc
+      .invoke('claudeSkills.reveal', {
+        workspaceId: wsId.value,
+        source: file.skillSource ?? 'user',
+        dirName: file.skillDirName ?? '',
+        path: file.path,
+        mode,
+      })
+      .catch((error) => {
+        ElMessage.error(error instanceof Error ? error.message : String(error))
+      })
+    return
+  }
   void rpc.invoke('files.openExternal', { workspaceId: wsId.value, path: file.path, mode }).catch((error) => {
     ElMessage.error(error instanceof Error ? error.message : String(error))
   })
@@ -466,7 +480,9 @@ function openExternal(file: OpenFile, mode: 'default' | 'vscode' | 'reveal') {
 
 async function copyPath(file: OpenFile) {
   const root = workspaces.active?.path ?? ''
-  const full = root ? `${root}\\${file.path.replace(/\//g, '\\')}` : file.path
+  const full =
+    file.displayPath ||
+    (root ? `${root}\\${file.path.replace(/\//g, '\\')}` : file.path)
   try {
     await navigator.clipboard.writeText(full)
     ElMessage.success('已复制完整路径')
@@ -504,7 +520,7 @@ onBeforeUnmount(() => {
           { active: !activeDiff && file.id === activeFile?.id, dragging: dragTab?.kind === 'file' && dragTab?.id === file.id },
           tabDropClass('file', file.id),
         ]"
-        :title="file.path"
+        :title="file.displayPath || file.path"
         draggable="true"
         @click="files.setActiveFile(wsId, file.id)"
         @mousedown.middle.prevent="closeFile(file)"
@@ -600,7 +616,9 @@ onBeforeUnmount(() => {
 
     <template v-else-if="activeFile">
       <div class="editor-toolbar">
-        <span class="file-path ellipsis" :title="activeFile.path">{{ activeFile.path }}</span>
+        <span class="file-path ellipsis" :title="activeFile.displayPath || activeFile.path">
+          {{ activeFile.displayPath || activeFile.path }}
+        </span>
         <span v-if="activeFile.encoding" class="meta">{{ activeFile.encoding }} · {{ activeFile.eol }}</span>
         <span class="spacer"></span>
         <button

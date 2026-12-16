@@ -7,6 +7,7 @@ import FileTree from '@/components/files/FileTree.vue'
 import GitPanel from '@/components/git/GitPanel.vue'
 import ClaudeSessionsPanel from '@/components/sessions/ClaudeSessionsPanel.vue'
 import MakefilePanel from '@/components/make/MakefilePanel.vue'
+import ClaudeSkillsPanel from '@/components/skills/ClaudeSkillsPanel.vue'
 
 const layout = useLayoutStore()
 const workspaces = useWorkspacesStore()
@@ -85,6 +86,14 @@ onBeforeUnmount(() => {
       >
         <i class="codicon codicon-tools"></i>
       </button>
+      <button
+        class="sidebar-tab"
+        :class="{ active: layout.sidebarTab === 'skills' }"
+        title="技能（查看 Claude Code 技能内容并同步备份）"
+        @click="layout.sidebarTab = 'skills'"
+      >
+        <i class="codicon codicon-book"></i>
+      </button>
     </div>
     <div class="sidebar-body">
       <template v-if="wsId">
@@ -98,6 +107,11 @@ onBeforeUnmount(() => {
         <MakefilePanel
           v-if="layout.sidebarTab === 'makefile'"
           :key="'make-' + wsId"
+          :workspace-id="wsId"
+        />
+        <ClaudeSkillsPanel
+          v-if="layout.sidebarTab === 'skills'"
+          :key="'skills-' + wsId"
           :workspace-id="wsId"
         />
       </template>
