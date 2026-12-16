@@ -247,13 +247,6 @@ onBeforeUnmount(() => {
     <TitleBar @open-settings="settingsOpen = true" />
     <div class="app-main">
       <WorkspaceRail />
-      <template v-if="showSidebar">
-        <div class="sidebar-wrap" :style="{ width: layout.sidebarWidth + 'px' }">
-          <Sidebar />
-        </div>
-        <Splitter direction="vertical" @resize="(delta: number) => layout.setSidebarWidth(layout.sidebarWidth + delta)" />
-      </template>
-
       <div class="center">
         <template v-if="activeWsId">
           <TerminalWorkspace
@@ -273,9 +266,16 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-if="showEditor">
-        <Splitter direction="vertical" @resize="(delta: number) => layout.setEditorWidth(layout.editorWidth - delta)" />
+        <Splitter direction="vertical" @resize="(delta: number) => layout.setEditorWidth(layout.editorWidth + delta)" />
         <div class="editor-wrap" :style="{ width: layout.editorWidth + 'px' }">
           <EditorPanel />
+        </div>
+      </template>
+
+      <template v-if="showSidebar">
+        <Splitter direction="vertical" @resize="(delta: number) => layout.setSidebarWidth(layout.sidebarWidth - delta)" />
+        <div class="sidebar-wrap" :style="{ width: layout.sidebarWidth + 'px' }">
+          <Sidebar />
         </div>
       </template>
     </div>
@@ -304,6 +304,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   height: 100%;
   overflow: hidden;
+  border-left: 1px solid var(--border);
 }
 .center {
   flex: 1;
