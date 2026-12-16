@@ -163,9 +163,11 @@ internal static class FramelessWindowFrame
 
             // 客户区已覆盖整个窗口，最大化时直接对齐工作区，不再做边框补偿，
             // 否则标题栏会被推到屏幕外。
+            // ptMaxPosition 是相对显示器原点的偏移，不是绝对屏幕坐标；
+            // 显示器在主屏左侧或上方时原点为负，直接填 rcWork 会把窗口再偏出一个显示器宽度。
             var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
-            mmi.ptMaxPosition.X = info.rcWork.Left;
-            mmi.ptMaxPosition.Y = info.rcWork.Top;
+            mmi.ptMaxPosition.X = info.rcWork.Left - info.rcMonitor.Left;
+            mmi.ptMaxPosition.Y = info.rcWork.Top - info.rcMonitor.Top;
             mmi.ptMaxSize.X = info.rcWork.Right - info.rcWork.Left;
             mmi.ptMaxSize.Y = info.rcWork.Bottom - info.rcWork.Top;
             Marshal.StructureToPtr(mmi, lParam, false);
