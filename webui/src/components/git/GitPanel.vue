@@ -1676,19 +1676,23 @@ onBeforeUnmount(() => {
     <template v-if="status?.isRepo">
       <div class="seg">
         <button
-          class="seg-btn"
+          class="seg-btn seg-icon-btn"
           :class="{ active: activeTab === 'changes' }"
+          :title="status.files.length > 0 ? `更改（${status.files.length}）` : '更改'"
+          aria-label="更改"
           @click="switchTab('changes')"
         >
-          更改
+          <i class="codicon codicon-diff"></i>
           <span v-if="status.files.length > 0" class="badge">{{ status.files.length }}</span>
         </button>
         <button
-          class="seg-btn"
+          class="seg-btn seg-icon-btn"
           :class="{ active: activeTab === 'history' }"
+          title="提交图谱"
+          aria-label="提交图谱"
           @click="switchTab('history')"
         >
-          图表
+          <i class="codicon codicon-graph"></i>
         </button>
         <button
           v-if="activeTab === 'changes'"
@@ -2340,6 +2344,9 @@ onBeforeUnmount(() => {
   background: var(--bg-panel-2);
   border-color: var(--border-strong);
   color: var(--text);
+}
+.seg-icon-btn .codicon {
+  font-size: 15px;
 }
 .seg-view-btn {
   width: 26px;

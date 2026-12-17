@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { claudeStateOfNode, useTerminalsStore, type PaneNode, type TerminalTab } from '@/stores/terminals'
+import {
+  claudeStateOfNode,
+  codexStateOfNode,
+  useTerminalsStore,
+  type ClaudeState,
+  type PaneNode,
+  type TerminalTab,
+} from '@/stores/terminals'
 import { useWorkspacesStore } from '@/stores/workspaces'
 import SplitTree from './SplitTree.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
@@ -50,18 +57,35 @@ function selectTab(tabId: string) {
   terminals.acknowledgeVisible(props.workspaceId)
 }
 
+const stateRank: Record<ClaudeState, number> = { attention: 3, running: 2, done: 1 }
+
+function tabAgentStatus(tab: TerminalTab): { kind: 'claude' | 'codex'; state: ClaudeState } | undefined {
+  const claude = claudeStateOfNode(tab.root)
+  const codex = codexStateOfNode(tab.root)
+  if (!claude && !codex) return undefined
+  if (claude && codex) {
+    return stateRank[codex] > stateRank[claude]
+      ? { kind: 'codex', state: codex }
+      : { kind: 'claude', state: claude }
+  }
+  return claude ? { kind: 'claude', state: claude } : { kind: 'codex', state: codex! }
+}
+
 function tabClaudeState(tab: TerminalTab) {
-  return claudeStateOfNode(tab.root)
+  return tabAgentStatus(tab)?.state
 }
 
 function tabClaudeLabel(tab: TerminalTab): string {
-  switch (tabClaudeState(tab)) {
+  const status = tabAgentStatus(tab)
+  if (!status) return ''
+  const name = status.kind === 'claude' ? 'Claude Code' : 'Codex'
+  switch (status.state) {
     case 'running':
-      return 'Claude Code 运行中'
+      return `${name} 运行中`
     case 'attention':
-      return 'Claude Code 需要确认'
+      return `${name} 需要确认`
     case 'done':
-      return 'Claude Code 运行完成'
+      return `${name} 运行完成`
     default:
       return ''
   }
@@ -81,6 +105,11 @@ function newTab(shellId?: string) {
 
 function newClaudeTab() {
   terminals.createTab(props.workspaceId, { command: 'claude', title: 'Claude' })
+  terminals.setFocusedPane(props.workspaceId, terminals.firstLeafId(props.workspaceId))
+}
+
+function newCodexTab() {
+  terminals.createTab(props.workspaceId, { command: 'codex', title: 'Codex' })
   terminals.setFocusedPane(props.workspaceId, terminals.firstLeafId(props.workspaceId))
 }
 
@@ -259,6 +288,7 @@ watch(
           </svg>
         </button>
         <button class="claude-btn" title="新建 Claude Code 终端" @click="newClaudeTab()">Claude</button>
+        <button class="codex-btn" title="新建 Codex 终端" @click="newCodexTab()">Codex</button>
         <el-dropdown trigger="click" @command="(cmd: string) => newTab(cmd)">
           <button class="icon-btn" title="按 Shell 新建终端">
             <svg width="12" height="12" viewBox="0 0 12 12">
@@ -299,6 +329,7 @@ watch(
         <div class="empty-actions">
           <button class="btn primary" @click="newTab()">新建终端（{{ shellName(workspaces.active?.shellId) }}）</button>
           <button class="btn" @click="newClaudeTab()">启动 Claude Code</button>
+          <button class="btn" @click="newCodexTab()">启动 Codex</button>
         </div>
         <div class="empty-tip">工作目录：{{ workspaces.active?.path }}</div>
       </div>
@@ -456,6 +487,29 @@ html[data-theme='light'] .claude-btn {
 }
 html[data-theme='light'] .claude-btn:hover {
   background: rgba(91, 33, 182, 0.26);
+}
+.codex-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(115, 201, 145, 0.45);
+  background: rgba(115, 201, 145, 0.12);
+  color: var(--green);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  margin: 0 2px;
+}
+.codex-btn:hover {
+  background: rgba(115, 201, 145, 0.24);
+}
+html[data-theme='light'] .codex-btn {
+  border-color: rgba(20, 108, 46, 0.55);
+  background: rgba(20, 108, 46, 0.14);
+  color: rgba(20, 108, 46, 1);
+}
+html[data-theme='light'] .codex-btn:hover {
+  background: rgba(20, 108, 46, 0.26);
 }
 html[data-theme='light'] .tab-actions {
   opacity: 0.75;

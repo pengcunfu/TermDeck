@@ -29,6 +29,8 @@ interface RunningTerminal {
   paneTitle: string
   claudeState?: ClaudeState
   claudeMessage?: string
+  codexState?: ClaudeState
+  codexMessage?: string
   current: boolean
 }
 
@@ -64,6 +66,8 @@ const items = computed<RunningTerminal[]>(() => {
           paneTitle: leaf.title || leaf.command || shell?.name || '终端',
           claudeState: leaf.claudeState,
           claudeMessage: leaf.claudeMessage,
+          codexState: leaf.codexState,
+          codexMessage: leaf.codexMessage,
           current: ws.id === workspaces.activeId && tab.id === activeTabId,
         })
       })
@@ -81,6 +85,19 @@ function claudeLabel(state: ClaudeState): string {
     case 'done':
       return '已完成'
   }
+}
+
+function itemState(item: RunningTerminal): ClaudeState | undefined {
+  return item.codexState ?? item.claudeState
+}
+
+function itemMessage(item: RunningTerminal): string | undefined {
+  return item.codexState ? item.codexMessage : item.claudeMessage
+}
+
+function itemStateLabel(item: RunningTerminal): string {
+  const state = itemState(item)
+  return state ? claudeLabel(state) : ''
 }
 
 function jump(item: RunningTerminal) {
@@ -114,12 +131,12 @@ function jump(item: RunningTerminal) {
             <div class="rt-line">
               <span class="rt-pane ellipsis">{{ item.paneTitle }}</span>
               <span
-                v-if="item.claudeState"
+                v-if="itemState(item)"
                 class="rt-chip"
-                :class="item.claudeState"
-                :title="item.claudeMessage || claudeLabel(item.claudeState)"
+                :class="itemState(item)"
+                :title="itemMessage(item) || itemStateLabel(item)"
               >
-                {{ claudeLabel(item.claudeState) }}
+                {{ itemStateLabel(item) }}
               </span>
               <span v-if="item.current" class="rt-current">当前</span>
             </div>

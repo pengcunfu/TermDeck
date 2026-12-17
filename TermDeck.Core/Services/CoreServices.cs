@@ -1,4 +1,5 @@
 using TermDeck.Core.Claude.Services;
+using TermDeck.Core.Codex.Services;
 using TermDeck.Core.Files.Services;
 using TermDeck.Core.Git.Services;
 using TermDeck.Core.Makefiles.Services;
@@ -19,6 +20,7 @@ public static class CoreServices
     public static SessionStore Session { get; private set; } = null!;
     public static WindowStateStore WindowStates { get; private set; } = null!;
     public static ClaudeSessionService ClaudeSessions { get; private set; } = null!;
+    public static CodexSessionService CodexSessions { get; private set; } = null!;
     public static ClaudeSkillService ClaudeSkills { get; private set; } = null!;
     public static MakefileService Makefiles { get; private set; } = null!;
 
@@ -26,6 +28,7 @@ public static class CoreServices
     {
         AppPaths.EnsureDirectories();
         ClaudeHookSetup.EnsureInstalled();
+        CodexHookSetup.EnsureInstalled();
         Workspaces = new WorkspaceService();
         Terminals = new TerminalManager();
         Files = new WorkspaceFileService();
@@ -34,6 +37,7 @@ public static class CoreServices
         Session = new SessionStore();
         WindowStates = new WindowStateStore();
         ClaudeSessions = new ClaudeSessionService();
+        CodexSessions = new CodexSessionService();
         ClaudeSkills = new ClaudeSkillService();
         Makefiles = new MakefileService();
     }

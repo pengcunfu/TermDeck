@@ -246,6 +246,20 @@ export interface ClaudeSessionInfo {
   sizeBytes: number
 }
 
+export interface CodexSessionInfo {
+  sessionId: string
+  title: string
+  prompt?: string
+  branch?: string
+  /** 入口程序：codex-tui / codex_exec / Codex Desktop 等。 */
+  originator?: string
+  /** 会话来源：cli / exec / vscode 等。 */
+  source?: string
+  /** 最近更新时间（UTC，ISO 8601）。 */
+  updatedAt: string
+  sizeBytes: number
+}
+
 export interface MakefileTargetInfo {
   name: string
   description?: string
@@ -317,6 +331,8 @@ export interface AppInfo {
   shells: ShellInfo[]
   /** TermDeck 生成的 Claude Code hooks 配置路径，启动 claude 时通过 --settings 注入。 */
   claudeHooksSettings?: string
+  /** Codex hooks 是否已写入 ~/.codex/hooks.json，为 true 时启动 codex 追加信任绕过参数。 */
+  codexHooksInstalled?: boolean
 }
 
 export interface Api {
@@ -594,6 +610,9 @@ export interface Api {
   'claudeSessions.list': { params: { workspaceId: string }; result: { sessions: ClaudeSessionInfo[] } }
   'claudeSessions.delete': { params: { workspaceId: string; sessionId: string }; result: { ok: boolean } }
 
+  'codexSessions.list': { params: { workspaceId: string }; result: { sessions: CodexSessionInfo[] } }
+  'codexSessions.delete': { params: { workspaceId: string; sessionId: string }; result: { ok: boolean } }
+
   'makefile.list': { params: { workspaceId: string }; result: MakefileInfo }
 
   'claudeSkills.list': {
@@ -648,6 +667,15 @@ export interface EventMap {
     timestamp?: number
     /** Claude Code 真实会话 id（来自 hooks 载荷），用于持久化后续接。 */
     claudeSessionId?: string
+  }
+  'codex.status': {
+    sessionId: string
+    state: 'running' | 'attention' | 'done' | 'clear' | 'session'
+    message?: string
+    notificationType?: string
+    timestamp?: number
+    /** Codex 真实会话 id（来自 hooks 载荷），用于持久化后续接。 */
+    codexSessionId?: string
   }
   'files.changed': { workspaceId: string; dirs: string[]; full: boolean; git: boolean }
   'claudeSkills.changed': { syncedAt?: string }

@@ -38,6 +38,7 @@ internal sealed class WebShellBridge : IDisposable
     private readonly int _uiThreadId;
     private readonly SynchronizationContext? _uiContext;
     private readonly ClaudeEventWatcher _claudeEvents;
+    private readonly CodexEventWatcher _codexEvents;
     private bool _disposed;
     private bool _folderPickerOpen;
     private bool _iconPickerOpen;
@@ -55,6 +56,8 @@ internal sealed class WebShellBridge : IDisposable
         CoreServices.ClaudeSkills.Changed += OnClaudeSkillsChanged;
         _claudeEvents = new ClaudeEventWatcher();
         _claudeEvents.StatusChanged += OnClaudeStatus;
+        _codexEvents = new CodexEventWatcher();
+        _codexEvents.StatusChanged += OnCodexStatus;
         foreach (Workspace workspace in CoreServices.Workspaces.List())
             CoreServices.Watchers.Watch(workspace.Id, workspace.Path);
     }
@@ -121,6 +124,19 @@ internal sealed class WebShellBridge : IDisposable
             notificationType = status.NotificationType,
             timestamp = status.Timestamp,
             claudeSessionId = status.ClaudeSessionId,
+        });
+    }
+
+    private void OnCodexStatus(CodexStatusEvent status)
+    {
+        PostEvent("codex.status", new
+        {
+            sessionId = status.SessionId,
+            state = status.State,
+            message = status.Message,
+            notificationType = status.NotificationType,
+            timestamp = status.Timestamp,
+            codexSessionId = status.CodexSessionId,
         });
     }
 
@@ -225,6 +241,7 @@ internal sealed class WebShellBridge : IDisposable
                     dataDir = AppPaths.UserDataDirectory,
                     shells = ShellCatalog.GetShells(),
                     claudeHooksSettings = ClaudeHookSetup.UserHooksInstalled ? null : ClaudeHookSetup.SettingsPath,
+                    codexHooksInstalled = CodexHookSetup.UserHooksInstalled,
                 };
                 if (method == "app.ready")
                     _ready.TrySetResult(true);
@@ -1216,6 +1233,19 @@ internal sealed class WebShellBridge : IDisposable
                 return new { ok = CoreServices.ClaudeSessions.Delete(root, sessionId) };
             }
 
+            case "codexSessions.list":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                return new { sessions = CoreServices.CodexSessions.List(root) };
+            }
+
+            case "codexSessions.delete":
+            {
+                (string root, _) = RequireWorkspace(parameters);
+                string sessionId = GetString(parameters, "sessionId") ?? "";
+                return new { ok = CoreServices.CodexSessions.Delete(root, sessionId) };
+            }
+
             case "makefile.list":
             {
                 (string root, _) = RequireWorkspace(parameters);
@@ -1451,5 +1481,7 @@ internal sealed class WebShellBridge : IDisposable
         CoreServices.ClaudeSkills.Changed -= OnClaudeSkillsChanged;
         _claudeEvents.StatusChanged -= OnClaudeStatus;
         _claudeEvents.Dispose();
+        _codexEvents.StatusChanged -= OnCodexStatus;
+        _codexEvents.Dispose();
     }
 }

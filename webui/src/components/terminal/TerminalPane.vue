@@ -15,6 +15,7 @@ import { utf8ToBase64 } from '@/utils/base64'
 import { useLayoutStore } from '@/stores/layout'
 import { xtermTheme } from '@/utils/theme'
 import { isClaudeCommand, prepareClaudeCommand } from '@/utils/claude'
+import { isCodexCommand, prepareCodexCommand } from '@/utils/codex'
 import { createTerminalLinkProvider } from '@/utils/terminalLinks'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 
@@ -57,8 +58,12 @@ const title = computed(() => {
 const showPending = computed(() => props.leaf.status === 'pending' && !props.leaf.sessionId)
 const showExited = computed(() => props.leaf.status === 'exited' || props.leaf.status === 'error')
 
+/** 当前窗格的 agent 运行状态（Codex 优先，同一窗格同一时间只会运行一个）。 */
+const loadState = computed(() => props.leaf.codexState ?? props.leaf.claudeState)
+const loadMessage = computed(() => (props.leaf.codexState ? props.leaf.codexMessage : props.leaf.claudeMessage))
+
 const claudeStatusText = computed(() => {
-  switch (props.leaf.claudeState) {
+  switch (loadState.value) {
     case 'running':
       return '运行中'
     case 'attention':
@@ -102,7 +107,12 @@ function initTerminal() {
   }
 
   term.onData((data) => {
-    if (props.leaf.claudeState === 'attention' || props.leaf.claudeState === 'done') {
+    if (
+      props.leaf.claudeState === 'attention' ||
+      props.leaf.claudeState === 'done' ||
+      props.leaf.codexState === 'attention' ||
+      props.leaf.codexState === 'done'
+    ) {
       terminals.acknowledgePane(props.leaf.id)
     }
     inputBuffer += data
@@ -235,13 +245,22 @@ async function spawn() {
         app.info?.claudeHooksSettings,
       )
     : null
+  const codex =
+    props.leaf.command && !claude && isCodexCommand(props.leaf.command)
+      ? prepareCodexCommand(
+          props.leaf.command,
+          props.leaf.codexSessionId,
+          !!props.leaf.restored,
+          !!app.info?.codexHooksInstalled,
+        )
+      : null
   try {
     const info = await rpc.invoke('terminal.create', {
       workspaceId: props.workspaceId,
       shellId: props.leaf.shellId,
       cols,
       rows,
-      command: claude?.command || props.leaf.command || undefined,
+      command: claude?.command || codex?.command || props.leaf.command || undefined,
       title: props.leaf.title || undefined,
       historyId: props.leaf.historyId,
     })
@@ -479,9 +498,9 @@ onBeforeUnmount(() => {
     :class="{
       focused,
       'drag-over': dragOver,
-      'claude-running': leaf.claudeState === 'running',
-      'claude-attention': leaf.claudeState === 'attention',
-      'claude-done': leaf.claudeState === 'done',
+      'claude-running': loadState === 'running',
+      'claude-attention': loadState === 'attention',
+      'claude-done': loadState === 'done',
     }"
     @mousedown="emit('focus', leaf.id)"
     @contextmenu.capture.prevent="openMenu"
@@ -492,10 +511,10 @@ onBeforeUnmount(() => {
     <div class="pane-bar">
       <span class="pane-title ellipsis">{{ title }}</span>
       <span
-        v-if="leaf.claudeState"
+        v-if="loadState"
         class="claude-chip"
-        :class="leaf.claudeState"
-        :title="leaf.claudeMessage || claudeStatusText"
+        :class="loadState"
+        :title="loadMessage || claudeStatusText"
       >
         <span class="claude-chip-dot"></span>{{ claudeStatusText }}
       </span>

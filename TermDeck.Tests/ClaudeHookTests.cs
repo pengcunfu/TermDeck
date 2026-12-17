@@ -4,6 +4,7 @@ using TermDeck.Core.Terminal.Services;
 
 namespace TermDeck.Tests;
 
+[Collection("Environment")]
 public class ClaudeHookTests
 {
     [Fact]
