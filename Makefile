@@ -48,7 +48,7 @@ BUMP_ARGS ?=
 # ============================================================
 .DEFAULT_GOAL := help
 
-.PHONY: help build run test publish package upgrade bump-version verify clean webui
+.PHONY: help build run test publish package upgrade bump-version verify release clean webui
 
 help:
 	@echo "TermDeck - available commands"
@@ -63,6 +63,7 @@ help:
 	@echo "  make upgrade      Bump patch version, package, then silently install the NSIS setup"
 	@echo "  make bump-version Bump version only (VERSION + csproj; CHANGELOG written separately)"
 	@echo "  make verify       Check VERSION / TermDeck.csproj / CHANGELOG agree"
+	@echo "  make release      verify, then tag v<VER> and push (starts the CI release)"
 	@echo "  make clean        Remove build output"
 	@echo ""
 	@echo "  setup directory: $(RELEASE_DIR)"
@@ -104,6 +105,17 @@ upgrade:
 
 verify:
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/verify-version.ps1 $(ARGS)
+
+# Outward-facing and hard to undo: pushes the tag that triggers release.yml.
+# Refuses a dirty tree (an uncommitted version bump would tag the wrong
+# commit) and refuses to reuse an existing tag.
+release: verify
+	@git diff --quiet && git diff --cached --quiet || { echo "[error] working tree is dirty - commit the version bump first"; exit 1; }
+	@git rev-parse -q --verify "refs/tags/v$(VER)" >/dev/null && { echo "[error] tag v$(VER) already exists"; exit 1; } || true
+	@git tag -a "v$(VER)" -m "$(APP_ID) v$(VER)"
+	@echo "[ok] tagged v$(VER)"
+	@git push origin "v$(VER)"
+	@echo "[ok] pushed v$(VER) - GitHub Actions is now building the release"
 
 clean:
 	@rm -rf TermDeck/bin TermDeck/obj TermDeck.Core/bin TermDeck.Core/obj \

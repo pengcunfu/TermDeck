@@ -22,6 +22,7 @@
 6. Git 命令一律走 `GitCli`（串行、超时、`-z`、`core.quotepath=false`），不要在别处直接 `Process.Start("git")`。
 7. 前端对后端的所有调用走 `@/bridge/rpc`，不要直接 `window.chrome.webview`。
 8. 不要结束用户正在运行的 TermDeck 进程：TermDeck 支持多实例，用户可能正开着生产实例。Makefile 目标不会结束任何 TermDeck 进程。需要启动或验证时，用独立的 `TERMDECK_DATA_DIR` 另起一个实例，测完只关闭自己启动的那个；若构建因运行中的实例占用输出文件而失败，提示用户自行关闭，不要杀进程。
+9. 发版走 GitHub Releases：推送 `v*.*.*` 标签触发 `.github/workflows/release.yml`（校验 `VERSION` / csproj / `CHANGELOG.md`、构建 webui、跑测试、打包并 `gh release create`）。先提交版本与变更记录，再 `make release`；工作流不会自动改版本文件。
 
 ## 常用命令
 
@@ -31,6 +32,7 @@ make test        # 单元测试（Release）
 make publish     # 单文件发布（框架依赖）
 make package     # 便携 zip + NSIS 安装程序 -> publish/release/
 make verify      # 版本一致性校验
+make release     # verify 后打 v<VER> 标签并推送，触发 GitHub Actions 发布
 ```
 
 调试环境变量：`TERMDECK_DATA_DIR`（数据目录）、`TERMDECK_WEBUI_URL`（Vite dev server）、`TERMDECK_WEBUI_DEVTOOLS=1`（DevTools）。

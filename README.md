@@ -71,15 +71,19 @@ make verify    # 校验 VERSION / csproj / CHANGELOG 一致
 
 开发前端时可在 `webui/` 运行 `npm run dev`，再以环境变量 `TERMDECK_WEBUI_URL=http://localhost:5173` 启动宿主直接加载 dev server；`TERMDECK_WEBUI_DEVTOOLS=1` 打开 DevTools。
 
-## 安装与发布
+## 下载安装
 
-`make package` 在 `publish/release/` 生成：
+最新正式版发布在 [GitHub Releases](https://github.com/pengcunfu/TermDeck/releases/latest)：
 
 - `TermDeck-<ver>-win-x64-setup.exe`：NSIS 安装程序（按用户安装到 `%LOCALAPPDATA%\Programs\TermDeck`，无需管理员权限）
 - `TermDeck-<ver>-win-x64.zip`：便携版（解压即用）
-- 对应 `.sha256` 校验文件
+- 对应的 `.sha256` 校验文件
 
-NSIS 3.x 需安装在本机（默认探测 `D:\App\Package\NSIS3.11`，也可通过 `-NsisDir` 或环境变量 `NSIS_DIR` 指定）。
+## 安装与发布
+
+`make package` 在 `publish/release/` 生成本地发布产物（NSIS 安装程序、便携版 zip 与 `.sha256`）。NSIS 3.x 需安装在本机（默认探测 `D:\App\Package\NSIS3.11`，也可通过 `-NsisDir` 或环境变量 `NSIS_DIR` 指定）。
+
+正式发版：同步 `VERSION`、`TermDeck/TermDeck.csproj` 与 `CHANGELOG.md` 并提交后执行 `make release`，脚本校验版本后创建 `v<ver>` 标签并推送，由 GitHub Actions（`.github/workflows/release.yml`）自动构建并发布 GitHub Release。
 
 ## 架构
 
