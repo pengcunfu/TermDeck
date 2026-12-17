@@ -85,6 +85,8 @@ export interface GitFileChange {
   conflicted: boolean
 }
 
+export type GitOperationKind = '' | 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect'
+
 export interface GitStatus {
   isRepo: boolean
   repoRoot?: string
@@ -97,6 +99,9 @@ export interface GitStatus {
   ahead: number
   behind: number
   files: GitFileChange[]
+  operation?: GitOperationKind
+  operationDetail?: string
+  mergeMessage?: string
 }
 
 export interface GitHunkLine {
@@ -122,6 +127,8 @@ export interface GitDiffResult {
   isBinary: boolean
   truncated: boolean
   hunks?: GitHunk[]
+  originalImage?: string
+  modifiedImage?: string
 }
 
 export interface GitBranch {
@@ -133,6 +140,14 @@ export interface GitBranch {
   remote?: boolean
   upstream?: string
   track?: string
+  ahead?: number
+  behind?: number
+  upstreamGone?: boolean
+}
+
+export interface GitRemote {
+  name: string
+  url: string
 }
 
 export interface GitTag {
@@ -146,6 +161,18 @@ export interface GitStash {
   ref: string
   message: string
   date: string
+}
+
+export interface GitStashDetail {
+  stash: GitStash
+  files: GitCommitFile[]
+}
+
+export interface GitRepositoryInfo {
+  root: string
+  name: string
+  relativePath: string
+  kind: 'repository' | 'submodule' | 'worktree'
 }
 
 export interface GitCommit {
@@ -163,6 +190,8 @@ export interface GitCommitFile {
   path: string
   status: string
   origPath?: string
+  additions?: number | null
+  deletions?: number | null
 }
 
 export interface GitCommitDetail {
@@ -192,6 +221,17 @@ export interface GitBlameLine {
 export interface GitOperationResult {
   ok: boolean
   message: string
+}
+
+export interface GitIdentity {
+  name: string
+  email: string
+}
+
+export interface GitCompareResult {
+  base: string
+  target: string
+  files: GitCommitFile[]
 }
 
 export interface ClaudeSessionInfo {
@@ -375,16 +415,59 @@ export interface Api {
     result: { ok: boolean }
   }
 
-  'git.status': { params: { workspaceId: string }; result: GitStatus }
+  'git.status': { params: { workspaceId: string; repoRoot?: string }; result: GitStatus }
+  'git.repositories': { params: { workspaceId: string }; result: { repositories: GitRepositoryInfo[] } }
   'git.diff': {
     params: { repoRoot: string; path: string; origPath?: string; staged: boolean; untracked: boolean }
     result: GitDiffResult
   }
+  'git.diffHead': { params: { repoRoot: string; path: string }; result: GitDiffResult }
   'git.stage': { params: { repoRoot: string; paths: string[] }; result: GitOperationResult }
   'git.unstage': { params: { repoRoot: string; paths: string[] }; result: GitOperationResult }
   'git.discard': { params: { repoRoot: string; paths: string[] }; result: GitOperationResult }
   'git.deleteUntracked': { params: { repoRoot: string; paths: string[] }; result: GitOperationResult }
-  'git.commit': { params: { repoRoot: string; message: string; amend?: boolean }; result: GitOperationResult }
+  'git.commit': {
+    params: {
+      repoRoot: string
+      message: string
+      amend?: boolean
+      stageAll?: boolean
+      signoff?: boolean
+      allowEmpty?: boolean
+      noVerify?: boolean
+      sign?: boolean
+    }
+    result: GitOperationResult
+  }
+  'git.commitTemplate': { params: { repoRoot: string }; result: { content: string } }
+  'git.operationAbort': {
+    params: { repoRoot: string; operation: string }
+    result: GitOperationResult
+  }
+  'git.operationContinue': {
+    params: { repoRoot: string; operation: string; message?: string }
+    result: GitOperationResult
+  }
+  'git.undoLastCommit': { params: { repoRoot: string }; result: GitOperationResult }
+  'git.init': { params: { workspaceId: string }; result: GitOperationResult }
+  'git.clone': {
+    params: { workspaceId: string; url: string; directoryName: string }
+    result: GitOperationResult
+  }
+  'git.createWorktree': {
+    params: { workspaceId: string; repoRoot: string; directoryName: string; branch: string }
+    result: GitOperationResult
+  }
+  'git.removeWorktree': {
+    params: { workspaceId: string; repoRoot: string }
+    result: GitOperationResult
+  }
+  'git.ignore': { params: { repoRoot: string; paths: string[] }; result: GitOperationResult }
+  'git.identity': { params: { repoRoot: string }; result: GitIdentity }
+  'git.setIdentity': {
+    params: { repoRoot: string; name: string; email: string; global?: boolean }
+    result: GitOperationResult
+  }
   'git.headMessage': { params: { repoRoot: string }; result: { message: string } }
   'git.stageHunk': { params: { repoRoot: string; path: string; hunkIndex: number }; result: GitOperationResult }
   'git.unstageHunk': { params: { repoRoot: string; path: string; hunkIndex: number }; result: GitOperationResult }
@@ -401,27 +484,93 @@ export interface Api {
     params: { repoRoot: string; path: string; oldStart: number; oldEnd: number; newStart: number; newEnd: number }
     result: GitOperationResult
   }
-  'git.fetch': { params: { repoRoot: string }; result: GitOperationResult }
-  'git.push': { params: { repoRoot: string }; result: GitOperationResult }
+  'git.fetch': { params: { repoRoot: string; prune?: boolean; all?: boolean }; result: GitOperationResult }
+  'git.push': {
+    params: { repoRoot: string; forceWithLease?: boolean; followTags?: boolean }
+    result: GitOperationResult
+  }
+  'git.pushTags': { params: { repoRoot: string }; result: GitOperationResult }
   'git.pull': { params: { repoRoot: string }; result: GitOperationResult }
+  'git.pullRebase': { params: { repoRoot: string }; result: GitOperationResult }
   'git.sync': { params: { repoRoot: string }; result: GitOperationResult }
+  'git.syncRebase': { params: { repoRoot: string }; result: GitOperationResult }
   'git.branches': { params: { repoRoot: string }; result: { branches: GitBranch[] } }
   'git.checkout': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.checkoutRef': { params: { repoRoot: string; name: string }; result: GitOperationResult }
   'git.checkoutRemote': { params: { repoRoot: string; remoteName: string; localName?: string }; result: GitOperationResult }
   'git.createBranch': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.createBranchFrom': {
+    params: { repoRoot: string; name: string; startPoint: string }
+    result: GitOperationResult
+  }
   'git.deleteBranch': { params: { repoRoot: string; name: string; force?: boolean }; result: GitOperationResult }
   'git.renameBranch': { params: { repoRoot: string; oldName: string; newName: string }; result: GitOperationResult }
   'git.mergeBranch': { params: { repoRoot: string; name: string }; result: GitOperationResult }
   'git.rebase': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.remotes': { params: { repoRoot: string }; result: { remotes: GitRemote[] } }
+  'git.addRemote': { params: { repoRoot: string; name: string; url: string }; result: GitOperationResult }
+  'git.removeRemote': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.deleteRemoteBranch': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.deleteRemoteTag': {
+    params: { repoRoot: string; remote: string; name: string }
+    result: GitOperationResult
+  }
   'git.tags': { params: { repoRoot: string }; result: { tags: GitTag[] } }
-  'git.createTag': { params: { repoRoot: string; name: string }; result: GitOperationResult }
+  'git.createTag': {
+    params: { repoRoot: string; name: string; target?: string; message?: string }
+    result: GitOperationResult
+  }
   'git.deleteTag': { params: { repoRoot: string; name: string }; result: GitOperationResult }
   'git.stashes': { params: { repoRoot: string }; result: { stashes: GitStash[] } }
-  'git.saveStash': { params: { repoRoot: string; message?: string; includeUntracked?: boolean }; result: GitOperationResult }
+  'git.saveStash': {
+    params: { repoRoot: string; message?: string; includeUntracked?: boolean; stagedOnly?: boolean }
+    result: GitOperationResult
+  }
   'git.applyStash': { params: { repoRoot: string; stashRef: string }; result: GitOperationResult }
   'git.popStash': { params: { repoRoot: string; stashRef: string }; result: GitOperationResult }
   'git.dropStash': { params: { repoRoot: string; stashRef: string }; result: GitOperationResult }
-  'git.graph': { params: { repoRoot: string; limit?: number }; result: { commits: GitCommit[] } }
+  'git.stashBranch': {
+    params: { repoRoot: string; stashRef: string; branch: string }
+    result: GitOperationResult
+  }
+  'git.submoduleUpdate': {
+    params: { repoRoot: string; recursive?: boolean }
+    result: GitOperationResult
+  }
+  'git.submoduleSync': {
+    params: { repoRoot: string; recursive?: boolean }
+    result: GitOperationResult
+  }
+  'git.submoduleAdd': {
+    params: { workspaceId: string; repoRoot: string; url: string; directoryName: string }
+    result: GitOperationResult
+  }
+  'git.worktreePrune': { params: { repoRoot: string }; result: GitOperationResult }
+  'git.stashRestoreFile': {
+    params: { repoRoot: string; stashRef: string; path: string }
+    result: GitOperationResult
+  }
+  'git.compareMergeBase': {
+    params: { repoRoot: string; ref: string; other?: string }
+    result: GitCompareResult
+  }
+  'git.compare': {
+    params: { repoRoot: string; base: string; target?: string }
+    result: GitCompareResult
+  }
+  'git.compareFileDiff': {
+    params: { repoRoot: string; base: string; target?: string; path: string; origPath?: string; status: string }
+    result: GitDiffResult
+  }
+  'git.stashDetail': { params: { repoRoot: string; stashRef: string }; result: GitStashDetail }
+  'git.stashFileDiff': {
+    params: { repoRoot: string; stashRef: string; path: string; origPath?: string; status: string }
+    result: GitDiffResult
+  }
+  'git.graph': {
+    params: { repoRoot: string; limit?: number; skip?: number; refs?: string[]; search?: string }
+    result: { commits: GitCommit[] }
+  }
   'git.revert': { params: { repoRoot: string; sha: string }; result: GitOperationResult }
   'git.cherryPick': { params: { repoRoot: string; sha: string }; result: GitOperationResult }
   'git.reset': { params: { repoRoot: string; sha: string; mode: 'soft' | 'mixed' | 'hard' }; result: GitOperationResult }

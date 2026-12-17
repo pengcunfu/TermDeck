@@ -27,6 +27,12 @@ public sealed class GitStatus
     public int Ahead { get; set; }
     public int Behind { get; set; }
     public List<GitFileChange> Files { get; set; } = [];
+    /// <summary>进行中的 Git 操作：merge / rebase / cherry-pick / revert / bisect；空字符串表示空闲。</summary>
+    public string Operation { get; set; } = "";
+    /// <summary>操作附加说明，例如 rebase 的 "2/5" 或变基目标分支。</summary>
+    public string OperationDetail { get; set; } = "";
+    /// <summary>合并 / 变基 / 拣选 / 回滚进行中时待提交的提交信息。</summary>
+    public string? MergeMessage { get; set; }
 }
 
 public sealed class GitDiffResult
@@ -37,6 +43,9 @@ public sealed class GitDiffResult
     public bool IsBinary { get; set; }
     public bool Truncated { get; set; }
     public List<GitHunk> Hunks { get; set; } = [];
+    /// <summary>图片文件差异：原始 / 修改后版本的 data URL（文件缺失或超过大小限制时为空）。</summary>
+    public string? OriginalImage { get; set; }
+    public string? ModifiedImage { get; set; }
 }
 
 public sealed class GitHunkLine
@@ -69,6 +78,16 @@ public sealed class GitBranch
     public string? Upstream { get; set; }
     /// <summary>上游跟踪状态，如 "ahead 1, behind 2"。</summary>
     public string? Track { get; set; }
+    public int Ahead { get; set; }
+    public int Behind { get; set; }
+    /// <summary>上游分支已被删除（track 为 gone）。</summary>
+    public bool UpstreamGone { get; set; }
+}
+
+public sealed class GitRemote
+{
+    public string Name { get; set; } = "";
+    public string Url { get; set; } = "";
 }
 
 public sealed class GitTag
@@ -84,6 +103,22 @@ public sealed class GitStash
     public string Ref { get; set; } = "";
     public string Message { get; set; } = "";
     public string Date { get; set; } = "";
+}
+
+public sealed class GitStashDetail
+{
+    public GitStash Stash { get; set; } = new();
+    public List<GitCommitFile> Files { get; set; } = [];
+}
+
+public sealed class GitRepositoryInfo
+{
+    public string Root { get; set; } = "";
+    public string Name { get; set; } = "";
+    /// <summary>相对于工作空间根目录的路径；工作空间位于仓库子目录时可能是 ".." 形式。</summary>
+    public string RelativePath { get; set; } = "";
+    /// <summary>repository / submodule / worktree。</summary>
+    public string Kind { get; set; } = "repository";
 }
 
 public sealed class GitCommit
@@ -104,6 +139,10 @@ public sealed class GitCommitFile
     public string Path { get; set; } = "";
     public string Status { get; set; } = "";
     public string? OrigPath { get; set; }
+    /// <summary>新增行数；二进制文件为空。</summary>
+    public int? Additions { get; set; }
+    /// <summary>删除行数；二进制文件为空。</summary>
+    public int? Deletions { get; set; }
 }
 
 public sealed class GitCommitDetail
@@ -137,6 +176,19 @@ public sealed class GitOperationResult
 {
     public bool Ok { get; set; }
     public string Message { get; set; } = "";
+}
+
+public sealed class GitIdentity
+{
+    public string Name { get; set; } = "";
+    public string Email { get; set; } = "";
+}
+
+public sealed class GitCompareResult
+{
+    public string Base { get; set; } = "";
+    public string Target { get; set; } = "";
+    public List<GitCommitFile> Files { get; set; } = [];
 }
 
 public sealed class GitCliResult

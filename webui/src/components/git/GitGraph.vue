@@ -8,10 +8,15 @@ const props = defineProps<{
   unpushed: string[]
   localBranches?: string[]
   loading?: boolean
+  loadingMore?: boolean
+  hasMore?: boolean
+  emptyText?: string
 }>()
 
 const emit = defineEmits<{
   (e: 'select', sha: string): void
+  (e: 'contextmenu', payload: { event: MouseEvent; commit: GitCommit }): void
+  (e: 'load-more'): void
 }>()
 
 const ROW_HEIGHT = 46
@@ -144,13 +149,15 @@ const rows = computed<GraphRow[]>(() => {
 <template>
   <div class="git-graph">
     <div v-if="loading" class="empty-hint">正在加载提交历史…</div>
-    <div v-else-if="commits.length === 0" class="empty-hint">暂无提交记录</div>
+    <div v-else-if="commits.length === 0" class="empty-hint">{{ emptyText || '暂无提交记录' }}</div>
     <div
       v-for="row in rows"
       :key="row.commit.sha"
       class="graph-row"
       :class="{ unpushed: unpushedSet.has(row.commit.sha) }"
+      :title="row.commit.body ? `${row.commit.subject}\n\n${row.commit.body}` : row.commit.subject"
       @click="emit('select', row.commit.sha)"
+      @contextmenu.prevent.stop="emit('contextmenu', { event: $event, commit: row.commit })"
     >
       <svg class="graph-svg" :width="row.width" :height="ROW_HEIGHT">
         <path
@@ -189,6 +196,11 @@ const rows = computed<GraphRow[]>(() => {
         </div>
       </div>
     </div>
+    <button v-if="hasMore && commits.length > 0" class="load-more" :disabled="loadingMore" @click="emit('load-more')">
+      <i class="codicon" :class="loadingMore ? 'codicon-loading codicon-mod-spinning' : 'codicon-chevron-down'"></i>
+      <span>{{ loadingMore ? '正在加载…' : '加载更多提交' }}</span>
+    </button>
+    <div v-else-if="commits.length > 0" class="graph-end">已加载全部提交</div>
   </div>
 </template>
 
@@ -304,5 +316,43 @@ const rows = computed<GraphRow[]>(() => {
 .log-time {
   margin-left: auto;
   white-space: nowrap;
+}
+.load-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  margin: 6px 8px 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent-hover);
+  font-size: 12px;
+  cursor: pointer;
+}
+.load-more:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.load-more:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+.graph-end {
+  padding: 10px 8px 4px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.codicon-mod-spinning {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

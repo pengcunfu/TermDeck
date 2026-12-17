@@ -38,6 +38,10 @@ public static class GitCli
                 psi.ArgumentList.Add(arg);
             psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
             psi.Environment["GIT_PAGER"] = "cat";
+            // 防止 merge/rebase/cherry-pick --continue 等命令等待交互式编辑器
+            psi.Environment["GIT_EDITOR"] = "true";
+            psi.Environment["GIT_SEQUENCE_EDITOR"] = "true";
+            psi.Environment["GIT_MERGE_AUTOEDIT"] = "no";
 
             using var process = new Process { StartInfo = psi };
             if (!process.Start())

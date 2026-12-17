@@ -114,7 +114,8 @@ public static class GitLogParser
             string[] parts = trimmed.Split('\0');
             if (parts.Length < 3)
                 continue;
-            result.Add(new GitBranch
+            string? track = parts.Length > 6 && parts[6].Length > 0 ? parts[6] : null;
+            var branch = new GitBranch
             {
                 Name = parts[0],
                 Current = parts[1] == "*",
@@ -122,8 +123,67 @@ public static class GitLogParser
                 Subject = parts.Length > 3 ? parts[3] : "",
                 Date = parts.Length > 4 && parts[4].Length > 0 ? parts[4] : null,
                 Upstream = parts.Length > 5 && parts[5].Length > 0 ? parts[5] : null,
-                Track = parts.Length > 6 && parts[6].Length > 0 ? parts[6] : null,
-            });
+                Track = track,
+            };
+            ApplyTrack(branch, track);
+            result.Add(branch);
+        }
+        return result;
+    }
+
+    /// <summary>解析 %(upstream:track,nobracket) 输出，填充 ahead / behind / gone。</summary>
+    private static void ApplyTrack(GitBranch branch, string? track)
+    {
+        if (string.IsNullOrEmpty(track))
+            return;
+        if (track.Equals("gone", StringComparison.OrdinalIgnoreCase))
+        {
+            branch.UpstreamGone = true;
+            return;
+        }
+        foreach (string raw in track.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string[] parts = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2 || !int.TryParse(parts[1], out int count))
+                continue;
+            if (parts[0].Equals("ahead", StringComparison.OrdinalIgnoreCase))
+                branch.Ahead = count;
+            else if (parts[0].Equals("behind", StringComparison.OrdinalIgnoreCase))
+                branch.Behind = count;
+        }
+    }
+
+    /// <summary>
+    /// 解析 git show --numstat -z 的输出：
+    /// 普通文件 "adds\tdels\tpath\0"；重命名 "adds\tdels\t\0old\0new\0"；二进制增删为 "-"。
+    /// </summary>
+    public static Dictionary<string, (int? Additions, int? Deletions)> ParseNumStat(string raw)
+    {
+        var result = new Dictionary<string, (int?, int?)>(StringComparer.Ordinal);
+        if (string.IsNullOrEmpty(raw))
+            return result;
+        string[] tokens = raw.Split('\0');
+        int i = 0;
+        while (i < tokens.Length)
+        {
+            string token = tokens[i++].TrimStart('\r', '\n');
+            if (token.Length == 0)
+                continue;
+            string[] parts = token.Split('\t');
+            if (parts.Length < 3)
+                continue;
+            string path = parts[2];
+            if (path.Length == 0)
+            {
+                if (i + 1 >= tokens.Length)
+                    break;
+                i++; // old path
+                path = tokens[i++];
+            }
+            int? additions = int.TryParse(parts[0], out int add) ? add : null;
+            int? deletions = int.TryParse(parts[1], out int del) ? del : null;
+            if (path.Length > 0)
+                result[path] = (additions, deletions);
         }
         return result;
     }

@@ -1,597 +1,580 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useGitStore } from '@/stores/git'
 import { useFilesStore } from '@/stores/files'
-import type { GitBranch, GitFileChange, GitStash, GitTag } from '@/bridge/contracts'
-import { formatDateTime, gitStatusLetter } from '@/utils/format'
+import { useLayoutStore } from '@/stores/layout'
+import { useWorkspacesStore } from '@/stores/workspaces'
+import { rpc } from '@/bridge/rpc'
+import type { GitCommit, GitCommitFile, GitFileChange, GitOperationResult, GitStash } from '@/bridge/contracts'
+import { formatDateTime, formatRelativeTime, gitStatusLetter } from '@/utils/format'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import GitGraph from './GitGraph.vue'
 import ConflictMergeDialog from './ConflictMergeDialog.vue'
+import GitBranchPicker from './GitBranchPicker.vue'
+import GitCommitBox from './GitCommitBox.vue'
+import GitFileList from './GitFileList.vue'
+import GitRemotesDialog from './GitRemotesDialog.vue'
+import GitIdentityDialog from './GitIdentityDialog.vue'
+import {
+  fileKey,
+  formatOperation,
+  normalizeGitPath,
+  splitGitPath,
+  statusLetterClass,
+  type GitFileListMode,
+} from './gitUtils'
 
 const props = defineProps<{ workspaceId: string }>()
 const git = useGitStore()
 const files = useFilesStore()
+const layout = useLayoutStore()
+const workspaces = useWorkspacesStore()
 
-const committing = ref(false)
-const fetching = ref(false)
+const VIEW_MODE_KEY = 'termdeck.git.viewMode'
+const GROUPS_KEY = 'termdeck.git.collapsedGroups'
+
+function loadViewMode(): GitFileListMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === 'tree' ? 'tree' : 'list'
+  } catch {
+    return 'list'
+  }
+}
+
+function loadCollapsedGroups(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(GROUPS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const result: Record<string, boolean> = {}
+      for (const key of ['merge', 'staged', 'changes', 'stashes']) {
+        if (typeof (parsed as Record<string, unknown>)[key] === 'boolean') {
+          result[key] = Boolean((parsed as Record<string, unknown>)[key])
+        }
+      }
+      return result
+    }
+  } catch {
+    // 忽略损坏的本地存储
+  }
+  return {}
+}
+
 const state = computed(() => git.byWorkspace[props.workspaceId])
 const status = computed(() => state.value?.status)
-const pushStatus = computed(() => {
-  const s = status.value
-  if (!s?.isRepo) return { label: '', tone: 'muted', detail: '' }
-  if (s.detached) return { label: '分离头指针，无法推送', tone: 'muted', detail: '当前处于分离头指针状态，没有关联分支' }
-  if (!s.hasHead) return { label: '尚无提交，暂无可推送内容', tone: 'muted', detail: '当前分支还没有任何提交' }
-  if (!s.upstream) {
-    return {
-      label: '未设置上游分支（尚未推送）',
-      tone: 'muted',
-      detail: `本地分支 ${s.branch} 未关联远端分支，可在终端执行 git push -u origin ${s.branch}`,
-    }
+
+const viewMode = ref<GitFileListMode>(loadViewMode())
+const collapsedGroups = ref<Record<string, boolean>>(loadCollapsedGroups())
+
+function toggleViewMode() {
+  viewMode.value = viewMode.value === 'tree' ? 'list' : 'tree'
+  try {
+    localStorage.setItem(VIEW_MODE_KEY, viewMode.value)
+  } catch {
+    // 忽略存储失败
   }
-  const up = s.upstream
-  if (s.ahead > 0 && s.behind > 0) {
-    return {
-      label: `已分叉 ↑${s.ahead} ↓${s.behind} · ${up}`,
-      tone: 'warn',
-      detail: `领先 ${up} ${s.ahead} 个提交，落后 ${s.behind} 个提交`,
-    }
+}
+
+function isGroupCollapsed(name: string): boolean {
+  return !!collapsedGroups.value[name]
+}
+
+function toggleGroup(name: string) {
+  collapsedGroups.value = { ...collapsedGroups.value, [name]: !collapsedGroups.value[name] }
+  try {
+    localStorage.setItem(GROUPS_KEY, JSON.stringify(collapsedGroups.value))
+  } catch {
+    // 忽略存储失败
   }
-  if (s.ahead > 0) {
-    return { label: `待推送 ↑${s.ahead} → ${up}`, tone: 'pending', detail: `领先 ${up} ${s.ahead} 个提交，等待推送` }
-  }
-  if (s.behind > 0) {
-    return { label: `待拉取 ↓${s.behind} ← ${up}`, tone: 'behind', detail: `落后 ${up} ${s.behind} 个提交，建议先拉取` }
-  }
-  return { label: `已同步 · ${up}`, tone: 'synced', detail: `与 ${up} 保持一致` }
-})
+}
+
+const conflictedFiles = computed(() => (status.value?.files ?? []).filter((f) => f.conflicted))
 const stagedFiles = computed(() => (status.value?.files ?? []).filter((f) => f.staged))
-const unstagedFiles = computed(() =>
-  (status.value?.files ?? []).filter((f) => f.unstaged || f.untracked || f.conflicted),
+const changeFiles = computed(() =>
+  (status.value?.files ?? []).filter((f) => !f.conflicted && (f.unstaged || f.untracked)),
 )
+const stashes = computed(() => state.value?.stashes ?? [])
 const localBranches = computed(() => (state.value?.branches ?? []).filter((b) => !b.remote))
 const remoteBranches = computed(() => (state.value?.branches ?? []).filter((b) => b.remote))
+const tags = computed(() => state.value?.tags ?? [])
 const localBranchNames = computed(() => localBranches.value.map((b) => b.name))
-const stashes = computed(() => state.value?.stashes ?? [])
-const conflictedFiles = computed(() => (status.value?.files ?? []).filter((f) => f.conflicted))
-const commitMessage = computed({
-  get: () => state.value?.commitMessage ?? '',
-  set: (value: string) => {
-    if (state.value) state.value.commitMessage = value
-  },
+const activeTab = computed(() => state.value?.panelTab ?? 'changes')
+
+const repositories = computed(() => state.value?.repositories ?? [])
+const currentRepo = computed(() => {
+  const root = (status.value?.repoRoot ?? state.value?.activeRepoRoot ?? '').toLowerCase()
+  return repositories.value.find((repo) => repo.root.toLowerCase() === root) ?? repositories.value[0] ?? null
 })
 
-const amend = computed({
-  get: () => state.value?.amend ?? false,
-  set: (value: boolean) => {
-    if (state.value) state.value.amend = value
-  },
-})
-
-const commitInput = ref<HTMLTextAreaElement>()
-let historyCursor = -1
-let historyDraft = ''
-let historyDraftAmend = false
-const showOutput = ref(false)
-const mergePath = ref('')
-const fileMenu = ref<{ x: number; y: number; file: GitFileChange; staged: boolean } | null>(null)
-
-async function toggleAmend(value: boolean) {
-  if (!state.value) return
-  if (value && !status.value?.hasHead) return
-  if (value && !commitMessage.value.trim()) {
-    try {
-      const message = await git.headMessage(props.workspaceId)
-      if (message) commitMessage.value = message
-    } catch {
-      // 读取失败时保持空输入
-    }
-  }
-  amend.value = value
+function repoKindLabel(kind: string): string {
+  return kind === 'submodule' ? '子模块' : kind === 'worktree' ? '工作树' : '仓库'
 }
 
-function onCommitInput() {
-  historyCursor = -1
-  historyDraft = ''
-}
-
-function setCommitText(value: string) {
-  commitMessage.value = value
-  void nextTick(() => {
-    const el = commitInput.value
-    if (!el) return
-    el.focus()
-    const end = el.value.length
-    el.setSelectionRange(end, end)
-  })
-}
-
-function onCommitKeydown(event: KeyboardEvent) {
-  const el = event.target as HTMLTextAreaElement
-  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault()
-    void commit()
-    return
-  }
-  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-  if (el.selectionStart !== el.selectionEnd) return
-  const value = el.value
-  const history = git.commitHistory
-  if (event.key === 'ArrowUp') {
-    // 仅当光标位于第一行时才切换历史，避免干扰多行编辑
-    if (value.lastIndexOf('\n', el.selectionStart - 1) !== -1) return
-    if (history.length === 0) return
-    if (historyCursor === -1) {
-      historyDraft = value
-      historyDraftAmend = amend.value
-      historyCursor = 0
-    } else if (historyCursor < history.length - 1) {
-      historyCursor++
-    } else {
-      return
-    }
-    event.preventDefault()
-    setCommitText(history[historyCursor])
-    return
-  }
-  // ArrowDown：仅当光标位于最后一行时才切换历史
-  if (value.indexOf('\n', el.selectionStart) !== -1) return
-  if (historyCursor === -1) return
-  event.preventDefault()
-  if (historyCursor > 0) {
-    historyCursor--
-    setCommitText(history[historyCursor])
-  } else {
-    historyCursor = -1
-    setCommitText(historyDraft)
-    amend.value = historyDraftAmend
-  }
-}
-
-function openFileMenu(event: MouseEvent, file: GitFileChange, staged: boolean) {
-  fileMenu.value = { x: event.clientX, y: event.clientY, file, staged }
-}
-
-function closeFileMenu() {
+async function switchRepo(root: string) {
+  clearSelection()
   fileMenu.value = null
+  graphMenu.value = null
+  mergePath.value = ''
+  await git.switchRepository(props.workspaceId, root)
+  if (activeTab.value === 'history') {
+    const s = state.value
+    if (s?.status?.isRepo) {
+      if (!s.logLoaded) void git.loadLog(props.workspaceId)
+      if (!s.graphLoaded) void git.loadGraph(props.workspaceId)
+    }
+  }
 }
 
-const fileMenuItems = computed<ContextMenuItem[]>(() => {
-  const current = fileMenu.value
-  if (!current) return []
-  const { file, staged } = current
-  const items: ContextMenuItem[] = []
-  if (file.conflicted) {
-    items.push(
-      { label: '打开合并编辑器…', action: () => openMerge(file) },
-      { separator: true },
-      { label: '接受当前版本（ours）', action: () => void resolveConflict(file, 'ours') },
-      { label: '接受传入版本（theirs）', action: () => void resolveConflict(file, 'theirs') },
-      { label: '接受两者（当前 + 传入）', action: () => void resolveConflict(file, 'both') },
-      { separator: true },
-    )
+// ---------------- 通用提示 ----------------
+
+const showOutput = ref(false)
+
+function reportError(result: GitOperationResult, fallback: string) {
+  ElMessage.error(result.message || fallback)
+  if (result.message) showOutput.value = true
+}
+
+function reportSuccessOrError(result: GitOperationResult, successText: string, fallback: string): boolean {
+  if (result.ok) {
+    if (successText) ElMessage.success(successText)
+    return true
   }
-  if (staged) {
-    items.push({ label: '取消暂存此文件', action: () => void unstage(file) })
+  reportError(result, fallback)
+  return false
+}
+
+function reportConflictOrError(result: GitOperationResult, fallback: string) {
+  if (result.ok) return false
+  if (/conflict|冲突/i.test(result.message)) {
+    ElMessage.warning('操作因冲突暂停，请在“合并的更改”中解决冲突，或使用顶部的中止操作')
   } else {
-    items.push({ label: '暂存此文件', action: () => void stage(file) })
+    reportError(result, fallback)
   }
-  items.push({ label: '打开差异', action: () => openDiff(file, staged) })
-  if (!staged && !file.conflicted) {
-    items.push({
-      label: file.untracked ? '删除未跟踪文件' : '放弃更改',
-      danger: true,
-      action: () => void discard(file),
-    })
-  }
-  items.push(
-    { separator: true },
-    { label: '复制相对路径', action: () => void copyFilePath(file.path, false) },
-    { label: '复制完整路径', action: () => void copyFilePath(file.path, true) },
-  )
-  return items
-})
-
-async function resolveConflict(file: GitFileChange, resolution: 'ours' | 'theirs' | 'both') {
-  const result = await git.resolveConflict(props.workspaceId, file.path, resolution)
-  if (result.ok) ElMessage.success('冲突已解决')
-  else ElMessage.error(result.message || '解决冲突失败')
+  return true
 }
 
-function openMerge(file: GitFileChange) {
-  mergePath.value = file.path
-}
-
-async function copyFilePath(path: string, full: boolean) {
-  let text = path
-  if (full) {
-    const root = status.value?.repoRoot ?? ''
-    text = root ? `${root}\\${path.replace(/\//g, '\\')}` : path
-  }
+async function confirmUnsavedFiles(actionLabel: string): Promise<boolean> {
+  const wsFiles = files.byWorkspace[props.workspaceId]
+  const dirty = (wsFiles?.openFiles ?? []).filter((file) => file.origin !== 'skill' && files.isDirty(file))
+  if (dirty.length === 0) return true
   try {
-    await navigator.clipboard.writeText(text)
-    ElMessage.success('已复制路径')
+    await ElMessageBox.confirm(
+      `有 ${dirty.length} 个文件尚未保存，未保存的内容不会被${actionLabel}。仍要继续吗？`,
+      '存在未保存的文件',
+      {
+        confirmButtonText: `仍然${actionLabel}`,
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    return true
   } catch {
-    ElMessage.error('复制失败')
+    return false
   }
 }
 
-function toggleFileStage(file: GitFileChange, staged: boolean) {
-  if (staged) void unstage(file)
-  else void stage(file)
-}
+// ---------------- 进行中的操作 ----------------
 
-function letterFor(file: GitFileChange, staged: boolean): string {
-  if (file.conflicted) return '!'
-  if (file.untracked) return 'U'
-  return staged ? gitStatusLetter(file.index) : gitStatusLetter(file.worktree)
-}
+const operationText = computed(() => formatOperation(status.value?.operation, status.value?.operationDetail))
+const operationBusy = ref(false)
 
-function letterClass(letter: string): string {
-  switch (letter) {
-    case 'M':
-      return 's-yellow'
-    case 'A':
-    case 'U':
-      return 's-green'
-    case 'D':
-      return 's-red'
-    case 'R':
-    case 'C':
-      return 's-cyan'
-    case '!':
-      return 's-red'
-    default:
-      return 's-gray'
+async function continueOperation() {
+  const op = status.value?.operation
+  if (!op || operationBusy.value) return
+  if (op === 'bisect') {
+    ElMessage.info('请在中止操作后使用终端继续二分查找')
+    return
+  }
+  operationBusy.value = true
+  try {
+    const message = op === 'merge' ? state.value?.commitMessage ?? '' : undefined
+    const result = await git.continueOperation(props.workspaceId, op, message)
+    if (result.ok) {
+      ElMessage.success('已继续操作')
+    } else {
+      reportError(result, '继续操作失败')
+    }
+  } finally {
+    operationBusy.value = false
   }
 }
 
-function refresh() {
-  void git.refresh(props.workspaceId)
+async function abortOperation() {
+  const op = status.value?.operation
+  if (!op || operationBusy.value) return
+  const label =
+    op === 'merge' ? '合并' : op === 'rebase' ? '变基' : op === 'cherry-pick' ? '拣选' : op === 'revert' ? '回滚' : '二分查找'
+  try {
+    await ElMessageBox.confirm(`中止当前${label}操作并恢复到操作前的状态？`, `中止${label}`, {
+      confirmButtonText: '中止',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  operationBusy.value = true
+  try {
+    const result = await git.abortOperation(props.workspaceId, op)
+    if (result.ok) ElMessage.success(`已中止${label}`)
+    else reportError(result, `中止${label}失败`)
+  } finally {
+    operationBusy.value = false
+  }
 }
 
+// ---------------- 远端操作 ----------------
+
+const fetching = ref(false)
 const pushing = computed(() => state.value?.pushing ?? false)
 const pulling = computed(() => state.value?.pulling ?? false)
 const syncing = computed(() => state.value?.syncing ?? false)
-const busyRemote = computed(() => pushing.value || pulling.value || syncing.value)
-const canPush = computed(() => {
+const busyRemote = computed(() => pushing.value || pulling.value || syncing.value || fetching.value)
+
+const syncAction = computed(() => {
   const s = status.value
-  return !!s?.isRepo && !s.detached && s.hasHead && (s.ahead > 0 || !s.upstream)
+  if (!s?.isRepo || s.detached || !s.hasHead) {
+    return { kind: 'none' as const, label: '', count: '', title: '', tone: 'muted' }
+  }
+  if (!s.upstream) {
+    return {
+      kind: 'publish' as const,
+      label: '发布',
+      count: '',
+      title: `发布分支 ${s.branch}（推送到 origin 并设置上游）`,
+      tone: 'muted',
+    }
+  }
+  const parts: string[] = []
+  if (s.ahead > 0) parts.push(`↑${s.ahead}`)
+  if (s.behind > 0) parts.push(`↓${s.behind}`)
+  const count = parts.join(' ')
+  if (s.ahead > 0 && s.behind > 0) {
+    return {
+      kind: 'sync' as const,
+      label: '',
+      count,
+      title: `已分叉：领先 ${s.upstream} ${s.ahead} 个提交，落后 ${s.behind} 个提交，点击同步`,
+      tone: 'warn',
+    }
+  }
+  if (s.ahead > 0) {
+    return {
+      kind: 'sync' as const,
+      label: '',
+      count,
+      title: `待推送 ↑${s.ahead} → ${s.upstream}，点击同步`,
+      tone: 'pending',
+    }
+  }
+  if (s.behind > 0) {
+    return {
+      kind: 'sync' as const,
+      label: '',
+      count,
+      title: `待拉取 ↓${s.behind} ← ${s.upstream}，点击同步`,
+      tone: 'behind',
+    }
+  }
+  return {
+    kind: 'sync' as const,
+    label: '',
+    count: '',
+    title: `与 ${s.upstream} 已同步，点击同步`,
+    tone: 'synced',
+  }
 })
-const canCommit = computed(() => {
-  const s = status.value
-  if (!s?.isRepo || committing.value) return false
-  if (!commitMessage.value.trim()) return false
-  if (amend.value) return s.hasHead
-  return stagedFiles.value.length > 0
-})
-async function pushNow() {
-  if (busyRemote.value) return
-  const result = await git.push(props.workspaceId)
-  if (result.ok) ElMessage.success('推送成功')
-  else ElMessage.error(result.message || '推送失败')
+
+function guardRemote(): boolean {
+  if (busyRemote.value) return false
+  if (!status.value?.isRepo) return false
+  return true
 }
 
-async function pullNow() {
-  if (busyRemote.value) return
-  const result = await git.pull(props.workspaceId)
-  if (result.ok) ElMessage.success('拉取成功')
-  else ElMessage.error(result.message || '拉取失败')
+async function pushNow(options: { forceWithLease?: boolean; followTags?: boolean } = {}) {
+  if (!guardRemote()) return
+  const result = await git.push(props.workspaceId, options)
+  const hasUpstreamBefore = !!status.value?.upstream
+  reportSuccessOrError(
+    result,
+    options.forceWithLease ? '强制推送成功' : hasUpstreamBefore ? '推送成功' : '已发布分支并设置上游',
+    '推送失败',
+  )
 }
 
-async function syncNow() {
-  if (busyRemote.value) return
-  const result = await git.sync(props.workspaceId)
-  if (result.ok) ElMessage.success('同步成功')
-  else ElMessage.error(result.message || '同步失败')
+async function pullNow(rebase = false) {
+  if (!guardRemote()) return
+  if (!status.value?.upstream) {
+    ElMessage.warning('当前分支尚未设置上游分支')
+    return
+  }
+  const result = await git.pull(props.workspaceId, rebase)
+  reportSuccessOrError(result, rebase ? '变基拉取成功' : '拉取成功', '拉取失败')
 }
 
-async function fetchRemote() {
-  if (fetching.value) return
+async function syncNow(rebase = false) {
+  if (!guardRemote()) return
+  if (!status.value?.upstream) {
+    ElMessage.warning('当前分支尚未设置上游分支')
+    return
+  }
+  const result = await git.sync(props.workspaceId, rebase)
+  reportSuccessOrError(result, rebase ? '变基同步成功' : '同步成功', '同步失败')
+}
+
+async function fetchRemote(options: { prune?: boolean; all?: boolean } = {}) {
+  if (busyRemote.value) return
+  if (!status.value?.isRepo) return
   fetching.value = true
   try {
-    const result = await git.fetch(props.workspaceId)
-    if (!result.ok) ElMessage.error(result.message || '获取远端状态失败')
+    const result = await git.fetch(props.workspaceId, options)
+    reportSuccessOrError(
+      result,
+      options.all ? '已从所有远端获取更新' : options.prune === false ? '已获取远端更新' : '已获取远端更新（已裁剪）',
+      '获取远端更新失败',
+    )
   } finally {
     fetching.value = false
   }
 }
 
-async function loadInitial() {
-  const s = git.ensure(props.workspaceId)
-  if (!s.status || s.loading === false) {
-    await git.refresh(props.workspaceId, s.status != null)
+async function forcePush() {
+  if (!guardRemote()) return
+  if (!status.value?.upstream) {
+    ElMessage.warning('当前分支尚未设置上游分支，无法强制推送')
+    return
   }
-  if (s.panelTab === 'history') {
-    if (!s.logLoaded) void git.loadLog(props.workspaceId)
-    void git.loadGraph(props.workspaceId)
-  }
-}
-
-function switchTab(tab: 'changes' | 'history') {
-  const s = git.ensure(props.workspaceId)
-  s.panelTab = tab
-  if (tab === 'history') {
-    if (!s.logLoaded) void git.loadLog(props.workspaceId)
-    void git.loadGraph(props.workspaceId)
-  }
-}
-
-function showError(result: { ok: boolean; message: string }) {
-  if (!result.ok && result.message) ElMessage.error(result.message)
-}
-
-async function stage(file: GitFileChange) {
-  showError(await git.stage(props.workspaceId, [file.path]))
-}
-
-async function unstage(file: GitFileChange) {
-  showError(await git.unstage(props.workspaceId, [file.path]))
-}
-
-async function stageAll() {
-  const paths = unstagedFiles.value.map((f) => f.path)
-  if (paths.length === 0) return
-  showError(await git.stage(props.workspaceId, paths))
-}
-
-async function unstageAll() {
-  const paths = stagedFiles.value.map((f) => f.path)
-  if (paths.length === 0) return
-  showError(await git.unstage(props.workspaceId, paths))
-}
-
-async function discard(file: GitFileChange) {
-  if (file.untracked) {
-    try {
-      await ElMessageBox.confirm(`删除未跟踪文件「${file.path}」？此操作不可恢复。`, '删除文件', {
-        confirmButtonText: '删除',
+  try {
+    await ElMessageBox.confirm(
+      `使用 --force-with-lease 强制推送当前分支到 ${status.value.upstream}？可能覆盖远端提交。`,
+      '强制推送',
+      {
+        confirmButtonText: '强制推送',
         cancelButtonText: '取消',
         type: 'warning',
-      })
-    } catch {
-      return
-    }
-    showError(await git.deleteUntracked(props.workspaceId, [file.path]))
-    return
-  }
-  try {
-    await ElMessageBox.confirm(`放弃对「${file.path}」的未暂存修改？此操作不可恢复。`, '放弃修改', {
-      confirmButtonText: '放弃修改',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
+      },
+    )
   } catch {
     return
   }
-  showError(await git.discard(props.workspaceId, [file.path]))
+  await pushNow({ forceWithLease: true })
 }
 
-function openDiff(file: GitFileChange, staged: boolean) {
-  void git.openWorktreeDiff(props.workspaceId, file, staged)
+async function pushTagsNow() {
+  if (busyRemote.value) return
+  const result = await git.pushTags(props.workspaceId)
+  reportSuccessOrError(result, '标签已推送', '推送标签失败')
 }
 
-async function commit(mode: 'commit' | 'push' | 'sync' = 'commit') {
-  if (committing.value) return
-  const message = commitMessage.value.trim()
-  if (!message) {
-    ElMessage.warning('请输入提交信息')
-    return
-  }
-  if (!amend.value && stagedFiles.value.length === 0) {
-    ElMessage.warning('没有已暂存的更改')
-    return
-  }
-  if (amend.value && !status.value?.hasHead) {
-    ElMessage.warning('当前分支还没有可修补的提交')
-    return
-  }
-  committing.value = true
-  try {
-    const result =
-      mode === 'push'
-        ? await git.commitAndPush(props.workspaceId, message, amend.value)
-        : mode === 'sync'
-          ? await git.commitAndSync(props.workspaceId, message, amend.value)
-          : await git.commit(props.workspaceId, message, amend.value)
-    if (result.ok) {
-      ElMessage.success(mode === 'push' ? '提交并推送成功' : mode === 'sync' ? '提交并同步成功' : '提交成功')
-    } else {
-      ElMessage.error(result.message || (mode === 'commit' ? '提交失败' : mode === 'push' ? '提交并推送失败' : '提交并同步失败'))
-    }
-  } finally {
-    committing.value = false
-  }
-}
+const remotesOpen = ref(false)
+const identityOpen = ref(false)
 
-async function checkout(command: string) {
-  if (!command) return
-  if (command === '__new__') {
-    await createBranch()
-    return
-  }
-  if (command === '__newtag__') {
-    await createTag()
-    return
-  }
-  if (command.startsWith('tag:')) return
-  if (command.startsWith('remote:')) {
-    const name = command.slice('remote:'.length)
-    const branch = state.value?.branches.find((b) => b.remote && b.name === name)
-    if (!branch) return
-    const result = await git.checkoutBranch(props.workspaceId, branch)
-    if (!result.ok) ElMessage.error(result.message || '切换分支失败')
-    return
-  }
-  if (command.startsWith('branch:')) {
-    const name = command.slice('branch:'.length)
-    if (name === status.value?.branch) return
-    const result = await git.checkout(props.workspaceId, name)
-    if (!result.ok) ElMessage.error(result.message || '切换分支失败')
-  }
-}
-
-async function createBranch() {
-  try {
-    const result = await ElMessageBox.prompt('新分支名称', '新建并切换分支', {
-      confirmButtonText: '创建',
-      cancelButtonText: '取消',
-      inputValidator: (value) => (value && value.trim() ? true : '分支名不能为空'),
-    })
-    const outcome = await git.createBranch(props.workspaceId, result.value.trim())
-    if (!outcome.ok) ElMessage.error(outcome.message || '创建分支失败')
-  } catch {
-    // 取消
+async function onMoreCommand(command: string) {
+  switch (command) {
+    case 'pull':
+      await pullNow(false)
+      break
+    case 'pull-rebase':
+      await pullNow(true)
+      break
+    case 'push':
+      await pushNow()
+      break
+    case 'force-push':
+      await forcePush()
+      break
+    case 'fetch':
+      await fetchRemote({ prune: false })
+      break
+    case 'fetch-prune':
+      await fetchRemote({ prune: true })
+      break
+    case 'fetch-all':
+      await fetchRemote({ prune: true, all: true })
+      break
+    case 'sync':
+      await syncNow(false)
+      break
+    case 'sync-rebase':
+      await syncNow(true)
+      break
+    case 'push-tags':
+      await pushTagsNow()
+      break
+    case 'remotes':
+      remotesOpen.value = true
+      break
+    case 'identity':
+      identityOpen.value = true
+      break
+    case 'create-worktree':
+      await createWorktree()
+      break
+    case 'remove-worktree':
+      await removeWorktree()
+      break
+    case 'submodule-update':
+      await updateSubmodules()
+      break
+    case 'submodule-sync':
+      await syncSubmodules()
+      break
+    case 'submodule-add':
+      await addSubmodule()
+      break
+    case 'worktree-prune':
+      await pruneWorktrees()
+      break
+    case 'toggle-output':
+      showOutput.value = !showOutput.value
+      break
+    case 'refresh':
+      await refreshAll()
+      break
   }
 }
 
-async function mergeBranch(branch: GitBranch) {
-  try {
-    await ElMessageBox.confirm(`将「${branch.name}」合并到当前分支 ${status.value?.branch}？`, '合并分支', {
-      confirmButtonText: '合并',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
-  const result = await git.mergeBranch(props.workspaceId, branch.name)
-  if (result.ok) ElMessage.success(`已合并 ${branch.name}`)
-  else ElMessage.error(result.message || '合并失败')
-}
-
-async function rebaseBranch(branch: GitBranch) {
-  try {
-    await ElMessageBox.confirm(`将当前分支 ${status.value?.branch} 变基到「${branch.name}」？`, '变基', {
-      confirmButtonText: '变基',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
-  const result = await git.rebaseBranch(props.workspaceId, branch.name)
-  if (result.ok) ElMessage.success(`已变基到 ${branch.name}`)
-  else ElMessage.error(result.message || '变基失败')
-}
-
-async function renameBranch(branch: GitBranch) {
-  try {
-    const result = await ElMessageBox.prompt('新分支名称', `重命名分支 ${branch.name}`, {
-      confirmButtonText: '重命名',
-      cancelButtonText: '取消',
-      inputValue: branch.name,
-      inputValidator: (value) => (value && value.trim() ? true : '分支名不能为空'),
-    })
-    const newName = result.value.trim()
-    if (newName === branch.name) return
-    const outcome = await git.renameBranch(props.workspaceId, branch.name, newName)
-    if (!outcome.ok) ElMessage.error(outcome.message || '重命名分支失败')
-  } catch {
-    // 取消
-  }
-}
-
-async function removeBranch(branch: GitBranch) {
-  try {
-    await ElMessageBox.confirm(`删除本地分支「${branch.name}」？`, '删除分支', {
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
-  let result = await git.deleteBranch(props.workspaceId, branch.name, false)
-  if (!result.ok && /not fully merged|未完全合并/i.test(result.message)) {
-    try {
-      await ElMessageBox.confirm(`分支「${branch.name}」尚未完全合并，仍要强制删除吗？`, '强制删除分支', {
-        confirmButtonText: '强制删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-      })
-    } catch {
-      return
-    }
-    result = await git.deleteBranch(props.workspaceId, branch.name, true)
-  }
-  if (!result.ok) ElMessage.error(result.message || '删除分支失败')
-}
-
-async function createTag() {
-  try {
-    const result = await ElMessageBox.prompt('标签名称（在当前 HEAD 创建轻量标签）', '新建标签', {
-      confirmButtonText: '创建',
-      cancelButtonText: '取消',
-      inputValidator: (value) => (value && value.trim() ? true : '标签名不能为空'),
-    })
-    const outcome = await git.createTag(props.workspaceId, result.value.trim())
-    if (outcome.ok) ElMessage.success('标签已创建')
-    else ElMessage.error(outcome.message || '创建标签失败')
-  } catch {
-    // 取消
-  }
-}
-
-async function removeTag(tag: GitTag) {
-  try {
-    await ElMessageBox.confirm(`删除标签「${tag.name}」？`, '删除标签', {
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
-  const result = await git.deleteTag(props.workspaceId, tag.name)
-  if (!result.ok) ElMessage.error(result.message || '删除标签失败')
-}
+// ---------------- 储藏 ----------------
 
 async function stashCommand(command: string) {
-  if (command === 'save') {
-    await saveStash(false)
-  } else if (command === 'save-untracked') {
-    await saveStash(true)
-  } else if (command === 'pop-latest') {
+  if (command === 'save') await saveStash(false, false)
+  else if (command === 'save-untracked') await saveStash(true, false)
+  else if (command === 'save-staged') await saveStash(false, true)
+  else if (command === 'pop-latest') {
     const latest = stashes.value[0]
     if (latest) await popStash(latest)
-  }
+  } else if (command === 'drop-all') await dropAllStashes()
 }
 
-async function saveStash(includeUntracked: boolean) {
+async function saveStash(includeUntracked: boolean, stagedOnly: boolean) {
+  if (!(await confirmUnsavedFiles('储藏'))) return
   let message = ''
   try {
-    const result = await ElMessageBox.prompt('储藏说明（可留空）', includeUntracked ? '储藏更改（含未跟踪文件）' : '储藏更改', {
-      confirmButtonText: '储藏',
-      cancelButtonText: '取消',
-      inputValue: '',
-      inputValidator: () => true,
-    })
+    const result = await ElMessageBox.prompt(
+      '储藏说明（可留空）',
+      stagedOnly ? '储藏已暂存的更改' : includeUntracked ? '储藏更改（含未跟踪文件）' : '储藏更改',
+      {
+        confirmButtonText: '储藏',
+        cancelButtonText: '取消',
+        inputValue: state.value?.commitMessage?.trim() ?? '',
+        inputValidator: () => true,
+      },
+    )
     message = result.value.trim()
   } catch {
     return
   }
-  const result = await git.saveStash(props.workspaceId, message, includeUntracked)
-  if (result.ok) ElMessage.success('已储藏更改')
-  else ElMessage.error(result.message || '储藏失败')
+  const result = await git.saveStash(props.workspaceId, message, includeUntracked, stagedOnly)
+  reportSuccessOrError(result, '已储藏更改', '储藏失败')
 }
 
 async function applyStash(stash: GitStash) {
   const result = await git.applyStash(props.workspaceId, stash.ref)
-  if (result.ok) ElMessage.success('已应用储藏')
-  else ElMessage.error(result.message || '应用储藏失败')
+  if (!result.ok) reportConflictOrError(result, '应用储藏失败')
+  else ElMessage.success('已应用储藏')
 }
 
 async function popStash(stash: GitStash) {
   const result = await git.popStash(props.workspaceId, stash.ref)
-  if (result.ok) ElMessage.success('已弹出储藏')
-  else ElMessage.error(result.message || '弹出储藏失败')
+  if (!result.ok) reportConflictOrError(result, '弹出储藏失败')
+  else ElMessage.success('已弹出储藏')
 }
+
+const stashDetail = computed(() => state.value?.stashDetail ?? null)
+
+async function openStash(stash: GitStash) {
+  fileMenu.value = null
+  graphMenu.value = null
+  try {
+    await git.loadStashDetail(props.workspaceId, stash.ref)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function closeStashDetail() {
+  git.closeStashDetail(props.workspaceId)
+}
+
+async function restoreStashFile(file: GitCommitFile) {
+  const detail = stashDetail.value
+  if (!detail) return
+  try {
+    await ElMessageBox.confirm(
+      `将储藏中的「${file.path}」恢复到工作区？当前文件内容会被覆盖。`,
+      '恢复储藏文件',
+      {
+        confirmButtonText: '恢复',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+  const result = await git.restoreStashFile(props.workspaceId, detail.stash.ref, file.path)
+  if (result.ok) ElMessage.success('已恢复到工作区')
+  else reportError(result, '恢复储藏文件失败')
+}
+
+function openStashFile(file: GitCommitFile) {
+  const detail = stashDetail.value
+  if (!detail) return
+  void git.openStashFileDiff(props.workspaceId, detail.stash.ref, file)
+}
+
+async function openAllStashFiles() {
+  const detail = stashDetail.value
+  if (!detail || detail.files.length === 0) return
+  await git.openStashMultiDiff(props.workspaceId, detail)
+}
+
+async function createBranchFromStash(stash: GitStash) {
+  let branch = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      '新分支名称（将基于储藏创建时的提交创建分支并弹出该储藏）',
+      '从储藏创建分支',
+      {
+        confirmButtonText: '创建',
+        cancelButtonText: '取消',
+        inputValue: stash.message.replace(/^On [^:]+:\s*/, '').trim().slice(0, 40) || 'stash-branch',
+        inputValidator: (value) => (value && value.trim() ? true : '分支名不能为空'),
+      },
+    )
+    branch = result.value.trim()
+  } catch {
+    return
+  }
+  const result = await git.stashBranch(props.workspaceId, stash.ref, branch)
+  if (result.ok) ElMessage.success(`已从储藏创建分支 ${branch}`)
+  else reportConflictOrError(result, '从储藏创建分支失败')
+}
+
+function summarizeFiles(list: GitCommitFile[]) {
+  let additions = 0
+  let deletions = 0
+  let has = false
+  for (const file of list) {
+    if (typeof file.additions === 'number') {
+      additions += file.additions
+      has = true
+    }
+    if (typeof file.deletions === 'number') {
+      deletions += file.deletions
+      has = true
+    }
+  }
+  return { additions, deletions, has }
+}
+
+const stashStats = computed(() => summarizeFiles(stashDetail.value?.files ?? []))
 
 async function dropStash(stash: GitStash) {
   try {
-    await ElMessageBox.confirm(`丢弃储藏「${stash.message}」？此操作不可恢复。`, '丢弃储藏', {
+    await ElMessageBox.confirm(`丢弃储藏「${stash.message || stash.ref}」？此操作不可恢复。`, '丢弃储藏', {
       confirmButtonText: '丢弃',
       cancelButtonText: '取消',
       type: 'warning',
@@ -600,16 +583,525 @@ async function dropStash(stash: GitStash) {
     return
   }
   const result = await git.dropStash(props.workspaceId, stash.ref)
-  if (!result.ok) ElMessage.error(result.message || '丢弃储藏失败')
+  if (!result.ok) reportError(result, '丢弃储藏失败')
 }
 
-async function copySha(sha: string) {
+async function dropAllStashes() {
+  if (stashes.value.length === 0) return
   try {
-    await navigator.clipboard.writeText(sha)
-    ElMessage.success('已复制提交 SHA')
+    await ElMessageBox.confirm(`丢弃全部 ${stashes.value.length} 个储藏？此操作不可恢复。`, '丢弃全部储藏', {
+      confirmButtonText: '全部丢弃',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  const result = await git.dropAllStashes(props.workspaceId)
+  if (result.ok) ElMessage.success('已丢弃全部储藏')
+  else reportError(result, '丢弃储藏失败')
+}
+
+// ---------------- 文件列表选择与操作 ----------------
+
+const selectedKeys = ref<string[]>([])
+let lastClickedKey: string | null = null
+
+watch(
+  () => status.value?.files,
+  (list) => {
+    const valid = new Set<string>()
+    for (const file of list ?? []) {
+      if (file.staged) valid.add(fileKey(file, true))
+      if (file.unstaged || file.untracked || file.conflicted) valid.add(fileKey(file, false))
+    }
+    const next = selectedKeys.value.filter((key) => valid.has(key))
+    if (next.length !== selectedKeys.value.length) selectedKeys.value = next
+  },
+)
+
+function handleSelect(
+  payload: { file: GitFileChange; event: MouseEvent },
+  staged: boolean,
+  group: GitFileChange[],
+) {
+  const { file, event } = payload
+  const key = fileKey(file, staged)
+  if (event.shiftKey && lastClickedKey) {
+    const keys = group.map((item) => fileKey(item, staged))
+    const from = keys.indexOf(lastClickedKey)
+    const to = keys.indexOf(key)
+    if (from >= 0 && to >= 0) {
+      const [start, end] = from < to ? [from, to] : [to, from]
+      const set = event.ctrlKey || event.metaKey ? new Set(selectedKeys.value) : new Set<string>()
+      for (const item of keys.slice(start, end + 1)) set.add(item)
+      selectedKeys.value = [...set]
+      lastClickedKey = key
+      return
+    }
+  }
+  if (event.ctrlKey || event.metaKey) {
+    const set = new Set(selectedKeys.value)
+    if (set.has(key)) set.delete(key)
+    else set.add(key)
+    selectedKeys.value = [...set]
+    lastClickedKey = key
+    return
+  }
+  selectedKeys.value = [key]
+  lastClickedKey = key
+}
+
+function clearSelection() {
+  selectedKeys.value = []
+  lastClickedKey = null
+}
+
+async function stageFiles(targets: GitFileChange[]) {
+  if (targets.length === 0) return
+  const result = await git.stage(props.workspaceId, targets.map((file) => file.path))
+  if (!result.ok) reportError(result, '暂存失败')
+}
+
+async function unstageFiles(targets: GitFileChange[]) {
+  if (targets.length === 0) return
+  const result = await git.unstage(props.workspaceId, targets.map((file) => file.path))
+  if (!result.ok) reportError(result, '取消暂存失败')
+}
+
+async function discardFiles(targets: GitFileChange[]) {
+  const list = targets.filter((file) => !file.conflicted)
+  if (list.length === 0) return
+  const untracked = list.filter((file) => file.untracked)
+  const tracked = list.filter((file) => !file.untracked)
+  if (untracked.length === 0 && tracked.length === 0) return
+
+  const parts: string[] = []
+  if (tracked.length > 0) parts.push(`${tracked.length} 个文件的未暂存修改`)
+  if (untracked.length > 0) parts.push(`${untracked.length} 个未跟踪文件`)
+  try {
+    await ElMessageBox.confirm(
+      `放弃${parts.join('与')}？此操作不可恢复。`,
+      untracked.length > 0 && tracked.length === 0 ? '删除未跟踪文件' : '放弃更改',
+      {
+        confirmButtonText: untracked.length > 0 ? '删除/放弃' : '放弃更改',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+
+  let ok = true
+  if (tracked.length > 0) {
+    const result = await git.discard(props.workspaceId, tracked.map((file) => file.path))
+    if (!result.ok) {
+      ok = false
+      reportError(result, '放弃更改失败')
+    }
+  }
+  if (untracked.length > 0) {
+    const result = await git.deleteUntracked(props.workspaceId, untracked.map((file) => file.path))
+    if (!result.ok) {
+      ok = false
+      reportError(result, '删除未跟踪文件失败')
+    }
+  }
+  if (ok) {
+    ElMessage.success(untracked.length > 0 ? '已删除未跟踪文件/放弃更改' : '已放弃更改')
+    clearSelection()
+  }
+}
+
+async function resolveConflicts(filesToResolve: GitFileChange[], resolution: 'ours' | 'theirs' | 'both') {
+  if (filesToResolve.length === 0) return
+  let failed = 0
+  let lastMessage = ''
+  for (const file of filesToResolve) {
+    const result = await git.resolveConflict(props.workspaceId, file.path, resolution)
+    if (!result.ok) {
+      failed++
+      lastMessage = result.message
+    }
+  }
+  if (failed === 0) {
+    ElMessage.success(filesToResolve.length > 1 ? `已解决 ${filesToResolve.length} 个冲突` : '冲突已解决')
+    clearSelection()
+  } else {
+    ElMessage.error(lastMessage || `有 ${failed} 个冲突解决失败`)
+  }
+}
+
+async function stageAllMerge() {
+  await stageFiles(conflictedFiles.value)
+}
+
+async function unstageAllStaged() {
+  await unstageFiles(stagedFiles.value)
+}
+
+async function stageAllChanges() {
+  await stageFiles(changeFiles.value)
+}
+
+async function discardAllChanges() {
+  await discardFiles(changeFiles.value)
+}
+
+async function openAllDiffs(group: GitFileChange[], staged: boolean) {
+  const list = group.filter((file) => !file.conflicted)
+  if (list.length === 0) return
+  await git.openWorktreeMultiDiff(
+    props.workspaceId,
+    list,
+    staged,
+    staged ? '已暂存的更改' : '更改',
+  )
+}
+
+function handleOpenDiff(file: GitFileChange, staged: boolean) {
+  clearSelection()
+  void git.openWorktreeDiff(props.workspaceId, file, staged)
+}
+
+// ---------------- 工作空间路径转换 ----------------
+
+function workspacePathFor(repoPath: string): string | null {
+  const wsPath = workspaces.workspaces.find((w) => w.id === props.workspaceId)?.path ?? ''
+  const root = status.value?.repoRoot ?? ''
+  if (!wsPath || !root) return null
+  const ws = normalizeGitPath(wsPath)
+  const repo = normalizeGitPath(root)
+  const wsLower = ws.toLowerCase()
+  const repoLower = repo.toLowerCase()
+  if (wsLower === repoLower) return repoPath.replace(/\\/g, '/')
+  if (wsLower.startsWith(repoLower + '/')) {
+    const wsRel = ws.slice(repo.length + 1)
+    const relPrefix = wsRel + '/'
+    if (repoPath.toLowerCase().startsWith(relPrefix.toLowerCase())) return repoPath.slice(relPrefix.length)
+    return null
+  }
+  if (repoLower.startsWith(wsLower + '/')) {
+    const prefix = repo.slice(ws.length + 1)
+    return `${prefix}/${repoPath.replace(/\\/g, '/')}`
+  }
+  return null
+}
+
+async function openFileInEditor(file: GitFileChange) {
+  const rel = workspacePathFor(file.path)
+  if (!rel) {
+    ElMessage.warning('文件不在当前工作空间目录内，无法在编辑器中打开')
+    return
+  }
+  layout.editorVisible = true
+  await files.openFile(props.workspaceId, rel)
+}
+
+async function revealFile(file: GitFileChange) {
+  const rel = workspacePathFor(file.path)
+  if (!rel) {
+    ElMessage.warning('文件不在当前工作空间目录内，无法在资源管理器中显示')
+    return
+  }
+  try {
+    await rpc.invoke('files.openExternal', {
+      workspaceId: props.workspaceId,
+      path: rel,
+      mode: 'reveal',
+    })
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+// ---------------- 文件右键菜单 ----------------
+
+const fileMenu = ref<{ x: number; y: number; file: GitFileChange; staged: boolean } | null>(null)
+const graphMenu = ref<{ x: number; y: number; commit: GitCommit } | null>(null)
+
+function openFileMenu(event: MouseEvent, file: GitFileChange, staged: boolean) {
+  const key = fileKey(file, staged)
+  if (!selectedKeys.value.includes(key)) {
+    selectedKeys.value = [key]
+    lastClickedKey = key
+  }
+  graphMenu.value = null
+  fileMenu.value = { x: event.clientX, y: event.clientY, file, staged }
+}
+
+function closeFileMenu() {
+  fileMenu.value = null
+}
+
+function menuSelection(): GitFileChange[] {
+  const current = fileMenu.value
+  if (!current) return []
+  const prefix = current.staged ? 's:' : 'u:'
+  const keys = new Set(selectedKeys.value.filter((key) => key.startsWith(prefix)))
+  if (!keys.has(fileKey(current.file, current.staged))) keys.add(fileKey(current.file, current.staged))
+  const pool = current.staged
+    ? stagedFiles.value
+    : [...conflictedFiles.value, ...changeFiles.value]
+  const files = pool.filter((file) => keys.has(fileKey(file, current.staged)))
+  return files.length > 0 ? files : [current.file]
+}
+
+const fileMenuItems = computed<ContextMenuItem[]>(() => {
+  const current = fileMenu.value
+  if (!current) return []
+  const targets = menuSelection()
+  const single = targets.length === 1
+  const file = current.file
+  const staged = current.staged
+  const items: ContextMenuItem[] = []
+
+  if (single) {
+    items.push(
+      { label: '打开差异', action: () => handleOpenDiff(file, staged) },
+      { label: '打开文件', action: () => void openFileInEditor(file) },
+    )
+  }
+
+  if (file.conflicted) {
+    items.push(
+      { separator: true },
+      { label: '打开合并编辑器…', action: () => openMerge(file) },
+      { label: '接受当前版本（ours）', action: () => void resolveConflicts(targets, 'ours') },
+      { label: '接受传入版本（theirs）', action: () => void resolveConflicts(targets, 'theirs') },
+      { label: '接受两者（当前 + 传入）', action: () => void resolveConflicts(targets, 'both') },
+    )
+  }
+
+  items.push({ separator: true })
+  if (staged) {
+    items.push({
+      label: targets.length > 1 ? `取消暂存所选 ${targets.length} 个文件` : '取消暂存此文件',
+      action: () => void unstageFiles(targets),
+    })
+    if (single && file.unstaged) {
+      items.push({
+        label: '与工作区比较',
+        action: () => handleOpenDiff(file, false),
+      })
+    }
+  } else {
+    items.push({
+      label: targets.length > 1 ? `暂存所选 ${targets.length} 个文件` : file.conflicted ? '标记为已解决（暂存）' : '暂存此文件',
+      action: () => void stageFiles(targets),
+    })
+    const discardable = targets.filter((item) => !item.conflicted)
+    if (discardable.length > 0) {
+      const allUntracked = discardable.every((item) => item.untracked)
+      items.push({
+        label:
+          discardable.length > 1
+            ? `放弃所选 ${discardable.length} 个文件`
+            : allUntracked
+              ? '删除未跟踪文件'
+              : '放弃更改',
+        danger: true,
+        action: () => void discardFiles(discardable),
+      })
+    }
+  }
+
+  items.push(
+    { separator: true },
+    {
+      label: targets.length > 1 ? `将 ${targets.length} 个文件添加到 .gitignore` : '添加到 .gitignore',
+      action: () => void ignoreFiles(targets.map((item) => item.path)),
+    },
+  )
+  if (single) {
+    items.push({ label: '在资源管理器中显示', action: () => void revealFile(file) })
+  }
+  items.push(
+    { separator: true },
+    { label: '复制相对路径', action: () => void copyText(file.path, '已复制相对路径') },
+    { label: '复制完整路径', action: () => void copyText(fullPathFor(file.path), '已复制完整路径') },
+  )
+  return items
+})
+
+function fullPathFor(relPath: string): string {
+  const root = status.value?.repoRoot ?? ''
+  if (!root) return relPath
+  return `${root.replace(/[\\/]+$/, '')}\\${relPath.replace(/\//g, '\\')}`
+}
+
+async function ignoreFiles(paths: string[]) {
+  const result = await git.ignoreFiles(props.workspaceId, paths)
+  if (result.ok) {
+    ElMessage.success('已添加到 .gitignore')
+    clearSelection()
+  } else {
+    reportError(result, '添加到 .gitignore 失败')
+  }
+}
+
+async function copyText(text: string, successText: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(successText)
   } catch {
     ElMessage.error('复制失败')
   }
+}
+
+const mergePath = ref('')
+
+function openMerge(file: GitFileChange) {
+  clearSelection()
+  mergePath.value = file.path
+}
+
+// ---------------- 历史与图表 ----------------
+
+const graphMenuItems = computed<ContextMenuItem[]>(() => {
+  const current = graphMenu.value
+  if (!current) return []
+  const commit = current.commit
+  const items: ContextMenuItem[] = [
+    { label: '查看提交详情', action: () => openCommit(commit.sha) },
+    { separator: true },
+    { label: '与当前工作区比较', action: () => void compareCommit(commit.sha, '', '工作区') },
+    { label: '与当前 HEAD 比较', action: () => void compareCommit(commit.sha, 'HEAD', 'HEAD') },
+    { label: '与合并基（HEAD）比较', action: () => void compareWithMergeBase(commit.sha) },
+    { label: '与其他引用比较…', action: () => void compareCommitWithRef(commit.sha) },
+    { separator: true },
+    { label: '签出此提交（分离头指针）', action: () => void checkoutCommit(commit.sha) },
+    { label: '从此提交新建分支…', action: () => void createBranchFromCommit(commit.sha) },
+    { label: '在此提交创建标签…', action: () => void createTagAtCommit(commit.sha) },
+    { separator: true },
+    { label: '拣选此提交（Cherry-Pick）', action: () => void cherryPickCommit(commit.sha) },
+    { label: '回滚此提交（Revert）', action: () => void revertCommit(commit.sha) },
+    { separator: true },
+    { label: '复制提交哈希', action: () => void copyText(commit.sha, '已复制提交哈希') },
+    {
+      label: '复制提交信息',
+      action: () =>
+        void copyText(commit.body ? `${commit.subject}\n\n${commit.body}` : commit.subject, '已复制提交信息'),
+    },
+  ]
+  return items
+})
+
+function openGraphMenu(payload: { event: MouseEvent; commit: GitCommit }) {
+  fileMenu.value = null
+  graphMenu.value = { x: payload.event.clientX, y: payload.event.clientY, commit: payload.commit }
+}
+
+async function compareCommit(base: string, target: string, targetLabel: string) {
+  if (base && target && base.toLowerCase() === target.toLowerCase()) {
+    ElMessage.info('不能与自身比较')
+    return
+  }
+  try {
+    const result = await git.compareCommits(props.workspaceId, base, target)
+    if (!result.files || result.files.length === 0) {
+      ElMessage.info('没有差异')
+      return
+    }
+    const title = `${base.slice(0, 7)} ↔ ${targetLabel || target.slice(0, 7)}`
+    await git.openCompareMultiDiff(props.workspaceId, base, target, result.files, title)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function compareWithMergeBase(sha: string) {
+  try {
+    const result = await git.compareWithMergeBase(props.workspaceId, sha, 'HEAD')
+    if (!result.base) {
+      ElMessage.info('当前提交与 HEAD 没有共同祖先')
+      return
+    }
+    if (!result.files || result.files.length === 0) {
+      ElMessage.info('与合并基之间没有差异')
+      return
+    }
+    const title = `合并基 ${result.base.slice(0, 7)} ↔ ${sha.slice(0, 7)}`
+    await git.openCompareMultiDiff(props.workspaceId, result.base, sha, result.files, title)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function compareCommitWithRef(sha: string) {
+  let ref = ''
+  try {
+    const result = await ElMessageBox.prompt('要比较的分支、标签或提交', `比较 ${sha.slice(0, 7)} 与…`, {
+      confirmButtonText: '比较',
+      cancelButtonText: '取消',
+      inputValue: 'HEAD',
+      inputValidator: (value) => (value && value.trim() ? true : '请输入引用名'),
+    })
+    ref = result.value.trim()
+  } catch {
+    return
+  }
+  await compareCommit(sha, ref, ref)
+}
+
+async function checkoutCommit(sha: string) {
+  try {
+    await ElMessageBox.confirm(`签出到提交 ${sha.slice(0, 7)}（分离头指针状态）？`, '签出提交', {
+      confirmButtonText: '签出',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  const result = await git.checkoutRef(props.workspaceId, sha)
+  if (result.ok) ElMessage.success('已签出到提交')
+  else reportError(result, '签出提交失败')
+}
+
+async function createBranchFromCommit(sha: string) {
+  try {
+    const result = await ElMessageBox.prompt(`从提交 ${sha.slice(0, 7)} 创建并切换到新分支`, '新建分支', {
+      confirmButtonText: '创建',
+      cancelButtonText: '取消',
+      inputValidator: (value) => (value && value.trim() ? true : '分支名不能为空'),
+    })
+    const outcome = await git.createBranchFrom(props.workspaceId, result.value.trim(), sha)
+    if (!outcome.ok) reportError(outcome, '创建分支失败')
+    else ElMessage.success('已创建并切换分支')
+  } catch {
+    // 取消
+  }
+}
+
+async function createTagAtCommit(sha: string) {
+  let name = ''
+  try {
+    const result = await ElMessageBox.prompt(`在提交 ${sha.slice(0, 7)} 创建标签`, '新建标签', {
+      confirmButtonText: '下一步',
+      cancelButtonText: '取消',
+      inputValidator: (value) => (value && value.trim() ? true : '标签名不能为空'),
+    })
+    name = result.value.trim()
+  } catch {
+    return
+  }
+  let message = ''
+  try {
+    const result = await ElMessageBox.prompt('标签说明（留空或点击“跳过”创建轻量标签）', '标签说明', {
+      confirmButtonText: '创建附注标签',
+      cancelButtonText: '跳过',
+      inputValue: '',
+      inputValidator: () => true,
+    })
+    message = result.value.trim()
+  } catch {
+    message = ''
+  }
+  const outcome = await git.createTag(props.workspaceId, name, sha, message)
+  if (outcome.ok) ElMessage.success(message ? '附注标签已创建' : '标签已创建')
+  else reportError(outcome, '创建标签失败')
 }
 
 async function revertCommit(sha: string) {
@@ -624,7 +1116,7 @@ async function revertCommit(sha: string) {
   }
   const result = await git.revertCommit(props.workspaceId, sha)
   if (result.ok) ElMessage.success('回滚成功')
-  else ElMessage.error(result.message || '回滚失败')
+  else reportConflictOrError(result, '回滚失败')
 }
 
 async function cherryPickCommit(sha: string) {
@@ -639,11 +1131,16 @@ async function cherryPickCommit(sha: string) {
   }
   const result = await git.cherryPickCommit(props.workspaceId, sha)
   if (result.ok) ElMessage.success('拣选成功')
-  else ElMessage.error(result.message || '拣选失败')
+  else reportConflictOrError(result, '拣选失败')
 }
 
 async function resetCommit(sha: string, mode: 'soft' | 'mixed' | 'hard') {
-  const modeLabel = mode === 'soft' ? 'Soft（保留暂存区和工作区）' : mode === 'mixed' ? 'Mixed（保留工作区）' : 'Hard（丢弃暂存区和工作区修改）'
+  const modeLabel =
+    mode === 'soft'
+      ? 'Soft（保留暂存区和工作区）'
+      : mode === 'mixed'
+        ? 'Mixed（保留工作区）'
+        : 'Hard（丢弃暂存区和工作区修改）'
   try {
     await ElMessageBox.confirm(`将当前分支重置到 ${sha.slice(0, 7)}，模式：${modeLabel}？`, '重置分支', {
       confirmButtonText: mode === 'hard' ? '强制重置' : '重置',
@@ -655,7 +1152,7 @@ async function resetCommit(sha: string, mode: 'soft' | 'mixed' | 'hard') {
   }
   const result = await git.resetCommit(props.workspaceId, sha, mode)
   if (result.ok) ElMessage.success('已重置分支')
-  else ElMessage.error(result.message || '重置失败')
+  else reportError(result, '重置失败')
 }
 
 function resetCommand(command: string) {
@@ -665,6 +1162,7 @@ function resetCommand(command: string) {
 }
 
 function openCommit(sha: string) {
+  graphMenu.value = null
   void git.loadCommitDetail(props.workspaceId, sha)
 }
 
@@ -672,11 +1170,305 @@ function backToLog() {
   git.closeCommitDetail(props.workspaceId)
 }
 
-function openCommitFile(file: { path: string; origPath?: string; status: string }) {
+function openCommitFile(file: GitCommitFile) {
   const detail = state.value?.commitDetail
   if (!detail) return
   void git.openCommitFileDiff(props.workspaceId, detail.commit.sha, file)
 }
+
+async function openAllCommitFiles() {
+  const detail = state.value?.commitDetail
+  if (!detail || detail.files.length === 0) return
+  await git.openCommitMultiDiff(
+    props.workspaceId,
+    detail.commit.sha,
+    `${detail.commit.sha.slice(0, 7)} 更改`,
+    detail.files,
+  )
+}
+
+const commitStats = computed(() => summarizeFiles(state.value?.commitDetail?.files ?? []))
+
+function commitFileLetter(statusCode: string): string {
+  return gitStatusLetter(statusCode.slice(0, 1))
+}
+
+function commitFileStats(file: GitCommitFile): string {
+  if (typeof file.additions !== 'number' && typeof file.deletions !== 'number') return ''
+  const add = file.additions ?? 0
+  const del = file.deletions ?? 0
+  return `+${add} -${del}`
+}
+
+function copyCommitSha() {
+  const sha = state.value?.commitDetail?.commit.sha
+  if (sha) void copyText(sha, '已复制提交 SHA')
+}
+
+function copyCommitMessage() {
+  const commit = state.value?.commitDetail?.commit
+  if (!commit) return
+  void copyText(commit.body ? `${commit.subject}\n\n${commit.body}` : commit.subject, '已复制提交信息')
+}
+
+// ---------------- 标签页与刷新 ----------------
+
+function switchTab(tab: 'changes' | 'history') {
+  const s = git.ensure(props.workspaceId)
+  s.panelTab = tab
+  if (tab === 'history') {
+    if (s.stashDetail) git.closeStashDetail(props.workspaceId)
+    if (!s.logLoaded) void git.loadLog(props.workspaceId)
+    if (!s.graphLoaded) void git.loadGraph(props.workspaceId)
+  }
+}
+
+async function loadMoreGraph() {
+  await git.loadGraph(props.workspaceId, true)
+}
+
+async function refreshHistory() {
+  const s = state.value
+  if (!s?.status?.isRepo) return
+  await Promise.all([git.loadLog(props.workspaceId), git.loadGraph(props.workspaceId)])
+}
+
+// ---------------- 图谱过滤与搜索 ----------------
+
+const graphRefLabel = computed(() => {
+  const refs = state.value?.graphRefs ?? []
+  if (refs.length === 0) return '全部引用'
+  if (refs.length === 1) {
+    return refs[0] === '__head__' ? '当前分支' : refs[0]
+  }
+  return `已选 ${refs.length} 个引用`
+})
+
+const graphHasFilter = computed(() => {
+  const s = state.value
+  return !!s && (s.graphRefs.length > 0 || !!s.graphSearch.trim())
+})
+
+async function onGraphRefCommand(command: string) {
+  const s = git.ensure(props.workspaceId)
+  if (command === 'clear') {
+    s.graphRefs = []
+  } else {
+    const value = command === 'head' ? '__head__' : command.startsWith('ref:') ? command.slice(4) : ''
+    if (!value) return
+    if (s.graphRefs.includes(value)) s.graphRefs = s.graphRefs.filter((ref) => ref !== value)
+    else s.graphRefs = [...s.graphRefs, value]
+  }
+  await git.loadGraph(props.workspaceId, false)
+}
+
+const graphSearch = computed({
+  get: () => state.value?.graphSearch ?? '',
+  set: (value: string) => {
+    if (state.value) state.value.graphSearch = value
+  },
+})
+
+let graphSearchTimer = 0
+
+function applyGraphSearch() {
+  if (graphSearchTimer) {
+    window.clearTimeout(graphSearchTimer)
+    graphSearchTimer = 0
+  }
+  if (activeTab.value !== 'history') return
+  void git.loadGraph(props.workspaceId, false)
+}
+
+function onGraphSearchInput() {
+  if (graphSearchTimer) window.clearTimeout(graphSearchTimer)
+  graphSearchTimer = window.setTimeout(() => {
+    graphSearchTimer = 0
+    if (activeTab.value === 'history') void git.loadGraph(props.workspaceId, false)
+  }, 350)
+}
+
+function clearGraphSearch() {
+  graphSearch.value = ''
+  applyGraphSearch()
+}
+
+async function refreshAll() {
+  await git.refresh(props.workspaceId, false, true)
+  const s = state.value
+  if (s?.status?.isRepo && (s.logLoaded || s.panelTab === 'history')) {
+    void git.loadLog(props.workspaceId)
+    if (s.graphLoaded || s.panelTab === 'history') void git.loadGraph(props.workspaceId)
+  }
+}
+
+const initializing = ref(false)
+
+async function initRepo() {
+  if (initializing.value) return
+  initializing.value = true
+  try {
+    const result = await git.initRepo(props.workspaceId)
+    if (result.ok) ElMessage.success('已初始化 Git 仓库')
+    else reportError(result, '初始化 Git 仓库失败')
+  } finally {
+    initializing.value = false
+  }
+}
+
+function deriveRepoName(url: string): string {
+  const clean = url.replace(/\\/g, '/').replace(/\/+$/, '')
+  const segment = clean.includes('/') ? clean.slice(clean.lastIndexOf('/') + 1) : clean.includes(':') ? clean.slice(clean.lastIndexOf(':') + 1) : clean
+  const name = segment.replace(/\.git$/i, '').trim()
+  return name || 'repo'
+}
+
+async function cloneRepo() {
+  let url = ''
+  try {
+    const result = await ElMessageBox.prompt('仓库地址（HTTPS / SSH / 本地路径）', '克隆仓库', {
+      confirmButtonText: '下一步',
+      cancelButtonText: '取消',
+      inputValidator: (value) => (value && value.trim() ? true : '请输入仓库地址'),
+    })
+    url = result.value.trim()
+  } catch {
+    return
+  }
+  let directoryName = deriveRepoName(url)
+  try {
+    const result = await ElMessageBox.prompt('目标目录名（位于当前工作空间下）', '克隆目录', {
+      confirmButtonText: '克隆',
+      cancelButtonText: '取消',
+      inputValue: directoryName,
+      inputValidator: (value) => (value && value.trim() ? true : '目录名不能为空'),
+    })
+    directoryName = result.value.trim()
+  } catch {
+    return
+  }
+  ElMessage.info('正在克隆仓库，请稍候…')
+  const result = await git.cloneRepository(props.workspaceId, url, directoryName)
+  if (result.ok) ElMessage.success('已克隆仓库')
+  else reportError(result, '克隆仓库失败')
+}
+
+async function createWorktree() {
+  const baseName = currentRepo.value?.name ?? 'repo'
+  let directoryName = `${baseName}-wt`
+  try {
+    const result = await ElMessageBox.prompt('新工作树目录名（位于当前工作空间下）', '新建工作树', {
+      confirmButtonText: '下一步',
+      cancelButtonText: '取消',
+      inputValue: directoryName,
+      inputValidator: (value) => (value && value.trim() ? true : '目录名不能为空'),
+    })
+    directoryName = result.value.trim()
+  } catch {
+    return
+  }
+  let branch = directoryName
+  try {
+    const result = await ElMessageBox.prompt('为新工作树创建的分支名', '工作树分支', {
+      confirmButtonText: '创建工作树',
+      cancelButtonText: '取消',
+      inputValue: branch,
+      inputValidator: (value) => (value && value.trim() ? true : '分支名不能为空'),
+    })
+    branch = result.value.trim()
+  } catch {
+    return
+  }
+  const result = await git.createWorktree(props.workspaceId, directoryName, branch)
+  if (result.ok) ElMessage.success('已创建工作树')
+  else reportError(result, '创建工作树失败')
+}
+
+async function removeWorktree() {
+  if (currentRepo.value?.kind !== 'worktree') return
+  try {
+    await ElMessageBox.confirm(
+      `删除关联工作树「${currentRepo.value.name}」？工作树目录将被移除（未提交的更改会导致失败）。`,
+      '删除工作树',
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+  const result = await git.removeWorktree(props.workspaceId)
+  if (result.ok) ElMessage.success('已删除工作树')
+  else reportError(result, '删除工作树失败')
+}
+
+async function updateSubmodules() {
+  try {
+    await ElMessageBox.confirm(
+      '初始化并递归更新当前仓库的所有子模块到父仓库记录的提交？该操作可能会访问远端仓库。',
+      '更新子模块',
+      {
+        confirmButtonText: '更新',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+  const result = await git.updateSubmodules(props.workspaceId, true)
+  if (result.ok) {
+    ElMessage.success('子模块已更新')
+    void git.refresh(props.workspaceId, true, true)
+  } else {
+    reportError(result, '更新子模块失败')
+  }
+}
+
+async function syncSubmodules() {
+  const result = await git.syncSubmodules(props.workspaceId)
+  if (result.ok) ElMessage.success('子模块远端地址已同步')
+  else reportError(result, '同步子模块地址失败')
+}
+
+async function addSubmodule() {
+  let url = ''
+  try {
+    const result = await ElMessageBox.prompt('子模块仓库地址（HTTPS / SSH / 本地路径）', '添加子模块', {
+      confirmButtonText: '下一步',
+      cancelButtonText: '取消',
+      inputValidator: (value) => (value && value.trim() ? true : '请输入仓库地址'),
+    })
+    url = result.value.trim()
+  } catch {
+    return
+  }
+  let directoryName = deriveRepoName(url)
+  try {
+    const result = await ElMessageBox.prompt('子模块目录名（位于当前仓库目录下）', '子模块目录', {
+      confirmButtonText: '添加',
+      cancelButtonText: '取消',
+      inputValue: directoryName,
+      inputValidator: (value) => (value && value.trim() ? true : '目录名不能为空'),
+    })
+    directoryName = result.value.trim()
+  } catch {
+    return
+  }
+  const result = await git.addSubmodule(props.workspaceId, url, directoryName)
+  if (result.ok) ElMessage.success(`已添加子模块 ${directoryName}`)
+  else reportError(result, '添加子模块失败')
+}
+
+async function pruneWorktrees() {
+  const result = await git.pruneWorktrees(props.workspaceId)
+  if (result.ok) ElMessage.success('已清理失效的工作树登记')
+  else reportError(result, '清理工作树失败')
+}
+
+// ---------------- 生命周期 ----------------
 
 let pollTimer = 0
 let refreshTimer = 0
@@ -692,10 +1484,41 @@ watch(
   },
 )
 
+// HEAD 变化（例如终端中提交、切换分支）时同步刷新已加载的历史
+watch(
+  () => status.value?.oid,
+  (oid, previous) => {
+    if (!oid || previous === undefined || oid === previous) return
+    const s = state.value
+    if (!s) return
+    if (s.logLoaded) void git.loadLog(props.workspaceId)
+    if (s.graphLoaded) void git.loadGraph(props.workspaceId)
+  },
+)
+
+async function loadInitial() {
+  const s = git.ensure(props.workspaceId)
+  if (!s.status || s.loading === false) {
+    await git.refresh(props.workspaceId, s.status != null)
+  }
+  if (s.status?.isRepo && s.panelTab === 'history') {
+    if (!s.logLoaded) void git.loadLog(props.workspaceId)
+    if (!s.graphLoaded) void git.loadGraph(props.workspaceId)
+  }
+}
+
 watch(
   () => props.workspaceId,
-  () => {
-    git.closeCommitDetail(props.workspaceId)
+  (id, oldId) => {
+    if (oldId) {
+      git.closeCommitDetail(oldId)
+      git.closeStashDetail(oldId)
+    }
+    clearSelection()
+    fileMenu.value = null
+    graphMenu.value = null
+    mergePath.value = ''
+    showOutput.value = false
     void loadInitial()
   },
   { immediate: true },
@@ -704,13 +1527,14 @@ watch(
 onMounted(() => {
   pollTimer = window.setInterval(() => {
     const s = git.byWorkspace[props.workspaceId]
-    if (s && !s.loading && !committing.value) void git.refresh(props.workspaceId, true)
-  }, 6000)
+    if (s && !s.loading) void git.refresh(props.workspaceId, true)
+  }, 8000)
 })
 
 onBeforeUnmount(() => {
   if (pollTimer) window.clearInterval(pollTimer)
   if (refreshTimer) window.clearTimeout(refreshTimer)
+  if (graphSearchTimer) window.clearTimeout(graphSearchTimer)
 })
 </script>
 
@@ -718,134 +1542,178 @@ onBeforeUnmount(() => {
   <div class="git-panel">
     <div class="git-header">
       <template v-if="status?.isRepo">
-        <el-dropdown trigger="click" max-height="320px" @command="checkout">
-          <button class="branch-btn" :title="status.upstream ? `当前分支 ${status.branch}，上游 ${status.upstream}` : '切换分支'">
-            <span class="branch-icon">⑂</span>
-            <span class="branch-name ellipsis">{{ status.branch }}</span>
-            <span v-if="status.ahead > 0 || status.behind > 0" class="ab">
-              <span v-if="status.ahead > 0">↑{{ status.ahead }}</span>
-              <span v-if="status.behind > 0">↓{{ status.behind }}</span>
-            </span>
-            <span class="caret">▾</span>
+        <GitBranchPicker :workspace-id="workspaceId" />
+        <button
+          v-if="syncAction.kind !== 'none'"
+          class="sync-btn"
+          :class="'sync-' + syncAction.tone"
+          :disabled="busyRemote"
+          :title="syncAction.title"
+          @click="syncAction.kind === 'publish' ? pushNow() : syncNow()"
+        >
+          <i
+            class="codicon"
+            :class="
+              busyRemote
+                ? 'codicon-loading codicon-mod-spinning'
+                : syncAction.kind === 'publish'
+                  ? 'codicon-cloud-upload'
+                  : 'codicon-sync'
+            "
+          ></i>
+          <span v-if="syncAction.kind === 'publish'" class="sync-label">{{ syncAction.label }}</span>
+          <span v-else-if="syncAction.count" class="sync-count">{{ syncAction.count }}</span>
+        </button>
+        <button class="icon-btn" title="刷新状态与引用" @click="refreshAll">
+          <i class="codicon codicon-refresh"></i>
+        </button>
+        <el-dropdown trigger="click" @command="onMoreCommand">
+          <button class="icon-btn" title="更多 Git 操作">
+            <i class="codicon codicon-ellipsis"></i>
           </button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item
-                v-for="b in localBranches"
-                :key="'l:' + b.name"
-                :command="'branch:' + b.name"
-              >
-                <span class="branch-item">
-                  <span class="check">{{ b.current ? '✓' : '' }}</span>
-                  <span class="ellipsis branch-item-name">{{ b.name }}</span>
-                  <span v-if="b.track" class="branch-track">{{ b.track }}</span>
-                  <span class="branch-actions">
-                    <button v-if="!b.current" class="mini-btn" title="合并到当前分支" @click.stop="mergeBranch(b)">合</button>
-                    <button v-if="!b.current" class="mini-btn" title="将当前分支变基到该分支" @click.stop="rebaseBranch(b)">基</button>
-                    <button class="mini-btn" title="重命名分支" @click.stop="renameBranch(b)">改</button>
-                    <button v-if="!b.current" class="mini-btn danger" title="删除分支" @click.stop="removeBranch(b)">删</button>
-                  </span>
-                </span>
+              <el-dropdown-item command="pull">拉取</el-dropdown-item>
+              <el-dropdown-item command="pull-rebase">拉取（变基）</el-dropdown-item>
+              <el-dropdown-item command="push">推送</el-dropdown-item>
+              <el-dropdown-item command="force-push" :disabled="!status?.upstream">
+                强制推送（Force with Lease）…
               </el-dropdown-item>
-              <template v-if="remoteBranches.length > 0">
-                <el-dropdown-item divided disabled class="branch-section">远端分支</el-dropdown-item>
-                <el-dropdown-item
-                  v-for="b in remoteBranches"
-                  :key="'r:' + b.name"
-                  :command="'remote:' + b.name"
-                >
-                  <span class="branch-item">
-                    <span class="check"></span>
-                    <span class="ellipsis branch-item-name">{{ b.name }}</span>
-                    <span class="branch-tag">远端</span>
-                  </span>
-                </el-dropdown-item>
-              </template>
-              <template v-if="(state?.tags ?? []).length > 0">
-                <el-dropdown-item divided disabled class="branch-section">标签</el-dropdown-item>
-                <el-dropdown-item v-for="t in state?.tags ?? []" :key="'t:' + t.name" :command="'tag:' + t.name">
-                  <span class="branch-item">
-                    <span class="check"></span>
-                    <span class="ellipsis branch-item-name">{{ t.name }}</span>
-                    <span class="branch-actions">
-                      <button class="mini-btn danger" title="删除标签" @click.stop="removeTag(t)">删</button>
-                    </span>
-                  </span>
-                </el-dropdown-item>
-              </template>
-              <el-dropdown-item divided command="__new__">＋ 新建分支…</el-dropdown-item>
-              <el-dropdown-item command="__newtag__">＋ 新建标签…</el-dropdown-item>
+              <el-dropdown-item command="fetch" divided>获取</el-dropdown-item>
+              <el-dropdown-item command="fetch-prune">获取（裁剪已被删除的远端分支）</el-dropdown-item>
+              <el-dropdown-item command="fetch-all">获取所有远端</el-dropdown-item>
+              <el-dropdown-item command="sync" divided :disabled="!status?.upstream">同步</el-dropdown-item>
+              <el-dropdown-item command="sync-rebase" :disabled="!status?.upstream">
+                同步（变基）
+              </el-dropdown-item>
+              <el-dropdown-item command="push-tags" divided>推送标签</el-dropdown-item>
+              <el-dropdown-item command="remotes">管理远端…</el-dropdown-item>
+              <el-dropdown-item command="identity">提交身份设置…</el-dropdown-item>
+              <el-dropdown-item command="create-worktree" divided>新建工作树…</el-dropdown-item>
+              <el-dropdown-item
+                v-if="currentRepo?.kind === 'worktree'"
+                command="remove-worktree"
+              >
+                删除当前工作树…
+              </el-dropdown-item>
+              <el-dropdown-item command="submodule-update">更新所有子模块</el-dropdown-item>
+              <el-dropdown-item command="submodule-sync">同步子模块地址</el-dropdown-item>
+              <el-dropdown-item command="submodule-add">添加子模块…</el-dropdown-item>
+              <el-dropdown-item command="worktree-prune">清理失效的工作树</el-dropdown-item>
+              <el-dropdown-item command="toggle-output" divided>
+                {{ showOutput ? '隐藏 Git 输出' : '显示 Git 输出' }}
+              </el-dropdown-item>
+              <el-dropdown-item command="refresh">刷新状态与历史</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <button class="icon-btn" title="刷新状态" @click="refresh">
-          <svg width="13" height="13" viewBox="0 0 14 14">
-            <path d="M12 7a5 5 0 1 1-1.5-3.5M12 2.5v2.6H9.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
         <el-dropdown trigger="click" @command="stashCommand">
-          <button class="icon-btn stash-btn" title="储藏更改">⤓</button>
+          <button class="icon-btn" title="储藏更改">
+            <i class="codicon codicon-archive"></i>
+          </button>
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="save">储藏更改</el-dropdown-item>
               <el-dropdown-item command="save-untracked">储藏更改（含未跟踪文件）</el-dropdown-item>
-              <el-dropdown-item v-if="stashes.length > 0" divided command="pop-latest">弹出最近储藏</el-dropdown-item>
+              <el-dropdown-item command="save-staged" :disabled="stagedFiles.length === 0">
+                储藏已暂存的更改
+              </el-dropdown-item>
+              <el-dropdown-item command="pop-latest" divided :disabled="stashes.length === 0">
+                弹出最近储藏
+              </el-dropdown-item>
+              <el-dropdown-item command="drop-all" :disabled="stashes.length === 0">
+                丢弃全部储藏…
+              </el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
       </template>
-      <span v-else class="git-title">Git</span>
+      <span v-else class="git-title">SOURCE CONTROL</span>
+    </div>
+
+    <div v-if="repositories.length > 1 && currentRepo && status?.isRepo" class="repo-bar">
+      <el-dropdown trigger="click" max-height="320px" @command="switchRepo">
+        <button class="repo-picker-btn" :title="`当前仓库：${currentRepo.root}`">
+          <i class="codicon codicon-repo"></i>
+          <span class="repo-name ellipsis">{{ currentRepo.name }}</span>
+          <span
+            v-if="currentRepo.relativePath && currentRepo.relativePath !== '.'"
+            class="repo-rel ellipsis"
+          >{{ currentRepo.relativePath }}</span>
+          <span v-if="currentRepo.kind !== 'repository'" class="repo-kind">
+            {{ repoKindLabel(currentRepo.kind) }}
+          </span>
+          <span class="spacer"></span>
+          <i class="codicon codicon-chevron-down"></i>
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item v-for="repo in repositories" :key="repo.root" :command="repo.root">
+              <span class="repo-item">
+                <i
+                  class="codicon"
+                  :class="
+                    currentRepo && currentRepo.root.toLowerCase() === repo.root.toLowerCase()
+                      ? 'codicon-check'
+                      : 'codicon-repo'
+                  "
+                ></i>
+                <span class="ellipsis">{{ repo.name }}</span>
+                <span
+                  v-if="repo.relativePath && repo.relativePath !== '.'"
+                  class="repo-item-rel ellipsis"
+                >{{ repo.relativePath }}</span>
+                <span v-if="repo.kind !== 'repository'" class="repo-kind">
+                  {{ repoKindLabel(repo.kind) }}
+                </span>
+              </span>
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </div>
 
     <template v-if="status?.isRepo">
       <div class="seg">
-        <button class="seg-btn" :class="{ active: (state?.panelTab ?? 'changes') === 'changes' }" @click="switchTab('changes')">
+        <button
+          class="seg-btn"
+          :class="{ active: activeTab === 'changes' }"
+          @click="switchTab('changes')"
+        >
           更改
           <span v-if="status.files.length > 0" class="badge">{{ status.files.length }}</span>
         </button>
-        <button class="seg-btn" :class="{ active: state?.panelTab === 'history' }" @click="switchTab('history')">历史</button>
-      </div>
-
-      <div class="push-status" :class="'push-' + pushStatus.tone" :title="pushStatus.detail">
-        <span class="push-dot"></span>
-        <span class="push-text ellipsis">{{ pushStatus.label }}</span>
         <button
-          v-if="canPush"
-          class="link-btn push-go"
-          :disabled="busyRemote"
-          :title="status.upstream ? `推送到 ${status.upstream}` : '推送并建立上游分支'"
-          @click="pushNow"
+          class="seg-btn"
+          :class="{ active: activeTab === 'history' }"
+          @click="switchTab('history')"
         >
-          {{ pushing ? '推送中…' : '推送' }}
+          图表
         </button>
         <button
-          v-if="status.upstream"
-          class="link-btn push-go"
-          :disabled="busyRemote"
-          :title="`从 ${status.upstream} 拉取`"
-          @click="pullNow"
+          v-if="activeTab === 'changes'"
+          class="icon-btn seg-view-btn"
+          :title="viewMode === 'tree' ? '切换为列表视图' : '切换为树形视图'"
+          @click="toggleViewMode"
         >
-          {{ pulling ? '拉取中…' : '拉取' }}
-        </button>
-        <button
-          v-if="status.upstream"
-          class="link-btn push-go"
-          :disabled="busyRemote"
-          title="先拉取再推送"
-          @click="syncNow"
-        >
-          {{ syncing ? '同步中…' : '同步' }}
-        </button>
-        <button
-          class="link-btn push-fetch"
-          :disabled="fetching"
-          title="从远端获取最新分支状态（git fetch --prune）"
-          @click="fetchRemote"
-        >
-          {{ fetching ? '获取中…' : '获取' }}
+          <i class="codicon" :class="viewMode === 'tree' ? 'codicon-list-flat' : 'codicon-list-tree'"></i>
         </button>
       </div>
 
+      <div v-if="operationText" class="operation-banner">
+        <i class="codicon codicon-git-merge"></i>
+        <span class="operation-text ellipsis">{{ operationText }}</span>
+        <span class="spacer"></span>
+        <button
+          v-if="status.operation !== 'bisect'"
+          class="banner-btn primary"
+          :disabled="operationBusy"
+          @click="continueOperation"
+        >
+          继续
+        </button>
+        <button class="banner-btn" :disabled="operationBusy" @click="abortOperation">中止</button>
+      </div>
       <div v-if="state?.error" class="git-error">{{ state.error }}</div>
       <div v-if="state?.lastOutput" class="output-bar">
         <button class="link-btn" @click="showOutput = !showOutput">
@@ -855,200 +1723,475 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 更改 -->
-      <div v-if="(state?.panelTab ?? 'changes') === 'changes'" class="git-body">
-        <div v-if="status.files.length === 0" class="empty-hint">工作区干净，没有未提交的更改</div>
-        <div v-if="conflictedFiles.length > 0" class="conflict-banner">
-          有 {{ conflictedFiles.length }} 个文件存在合并冲突，可右键选择接受当前 / 传入 / 两者
-        </div>
-
-        <template v-if="stagedFiles.length > 0">
-          <div class="section-head">
-            <span>已暂存的更改</span>
-            <span class="count">{{ stagedFiles.length }}</span>
-            <span class="spacer"></span>
-            <button class="link-btn" @click="unstageAll">全部取消暂存</button>
-          </div>
-          <div
-            v-for="file in stagedFiles"
-            :key="'s:' + file.path"
-            class="file-row"
-            @click="openDiff(file, true)"
-            @contextmenu.prevent.stop="openFileMenu($event, file, true)"
-          >
-            <input
-              class="file-check"
-              type="checkbox"
-              :checked="true"
-              title="取消暂存"
-              @click.stop
-              @change="toggleFileStage(file, true)"
-            />
-            <span class="status-letter" :class="letterClass(letterFor(file, true))">{{ letterFor(file, true) }}</span>
-            <span class="file-name ellipsis" :title="file.origPath ? `${file.origPath} → ${file.path}` : file.path">
-              {{ file.path }}
-              <span v-if="file.origPath" class="orig">← {{ file.origPath }}</span>
-            </span>
-            <span class="row-actions">
-              <button class="mini-btn" title="取消暂存" @click.stop="unstage(file)">−</button>
-            </span>
-          </div>
-        </template>
-
-        <template v-if="unstagedFiles.length > 0">
-          <div class="section-head">
-            <span>更改</span>
-            <span class="count">{{ unstagedFiles.length }}</span>
-            <span class="spacer"></span>
-            <button class="link-btn" @click="stageAll">全部暂存</button>
-          </div>
-          <div
-            v-for="file in unstagedFiles"
-            :key="'u:' + file.path"
-            class="file-row"
-            @click="openDiff(file, false)"
-            @contextmenu.prevent.stop="openFileMenu($event, file, false)"
-          >
-            <input
-              class="file-check"
-              type="checkbox"
-              :checked="false"
-              title="暂存"
-              @click.stop
-              @change="toggleFileStage(file, false)"
-            />
-            <span class="status-letter" :class="letterClass(letterFor(file, false))">{{ letterFor(file, false) }}</span>
-            <span class="file-name ellipsis" :title="file.path">{{ file.path }}</span>
-            <span class="row-actions">
-              <template v-if="file.conflicted">
-                <button class="mini-btn" title="打开合并编辑器" @click.stop="openMerge(file)">并</button>
-                <button class="mini-btn" title="接受当前版本（ours）" @click.stop="resolveConflict(file, 'ours')">当</button>
-                <button class="mini-btn" title="接受传入版本（theirs）" @click.stop="resolveConflict(file, 'theirs')">传</button>
-                <button class="mini-btn" title="接受两者（当前 + 传入）" @click.stop="resolveConflict(file, 'both')">双</button>
-              </template>
-              <button class="mini-btn" title="暂存" @click.stop="stage(file)">＋</button>
-              <button v-if="!file.conflicted" class="mini-btn danger" :title="file.untracked ? '删除文件' : '放弃修改'" @click.stop="discard(file)">↺</button>
-            </span>
-          </div>
-        </template>
-
-        <template v-if="stashes.length > 0">
-          <div class="section-head">
-            <span>储藏</span>
-            <span class="count">{{ stashes.length }}</span>
-          </div>
-          <div v-for="stash in stashes" :key="stash.ref" class="stash-row" :title="stash.message">
-            <span class="stash-icon">⚑</span>
-            <span class="stash-message ellipsis">{{ stash.message }}</span>
-            <span class="row-actions">
-              <button class="mini-btn" title="弹出储藏（应用并从列表移除）" @click="popStash(stash)">↥</button>
-              <button class="mini-btn" title="应用储藏（保留在列表）" @click="applyStash(stash)">✓</button>
-              <button class="mini-btn danger" title="丢弃储藏" @click="dropStash(stash)">✕</button>
-            </span>
-          </div>
-        </template>
-
-        <div class="commit-box">
-          <textarea
-            ref="commitInput"
-            v-model="commitMessage"
-            class="commit-input"
-            rows="3"
-            placeholder="提交信息（Ctrl+Enter 提交，↑↓ 取回历史）"
-            @input="onCommitInput"
-            @keydown="onCommitKeydown"
-          ></textarea>
-          <div class="commit-actions">
-            <label class="amend-toggle" :class="{ disabled: !status.hasHead }" :title="status.hasHead ? '修补上一次提交（git commit --amend）' : '当前分支还没有提交'">
-              <input
-                type="checkbox"
-                :checked="amend"
-                :disabled="!status.hasHead || committing"
-                @change="toggleAmend(($event.target as HTMLInputElement).checked)"
-              />
-              <span>Amend</span>
-            </label>
-            <span class="spacer"></span>
-            <div class="commit-btn-group">
-              <button class="commit-btn" :disabled="!canCommit" @click="commit()">
-                {{ committing ? '提交中…' : amend ? '修补提交' : '提交' }}
+      <div v-if="activeTab === 'changes'" class="git-changes">
+        <template v-if="state?.stashDetail">
+          <div class="git-scroll">
+            <div class="detail-head">
+              <button class="link-btn back-btn" @click="closeStashDetail">
+                <i class="codicon codicon-arrow-left"></i>
+                <span>返回更改</span>
               </button>
-              <el-dropdown trigger="click" :disabled="!canCommit" @command="(cmd: string) => commit(cmd as 'push' | 'sync')">
-                <button class="commit-more" :disabled="!canCommit" title="更多提交操作">▾</button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="push" :disabled="!status.upstream">提交并推送</el-dropdown-item>
-                    <el-dropdown-item command="sync" :disabled="!status.upstream">提交并同步</el-dropdown-item>
-                  </el-dropdown-menu>
+            </div>
+            <div class="commit-meta">
+              <div class="commit-subject">
+                {{ state.stashDetail.stash.message || state.stashDetail.stash.ref }}
+              </div>
+              <div class="commit-info">
+                <i class="codicon codicon-archive"></i>
+                <span>{{ state.stashDetail.stash.ref }}</span>
+                <template v-if="state.stashDetail.stash.date">
+                  <span>·</span>
+                  <span>{{ formatDateTime(state.stashDetail.stash.date) }}</span>
                 </template>
-              </el-dropdown>
+              </div>
+              <div v-if="stashStats.has" class="commit-stats">
+                <span>{{ state.stashDetail.files.length }} 个文件</span>
+                <span class="stat-add">+{{ stashStats.additions }}</span>
+                <span class="stat-del">-{{ stashStats.deletions }}</span>
+              </div>
+              <div class="commit-actions-row">
+                <button class="link-btn" @click="applyStash(state.stashDetail.stash)">应用储藏</button>
+                <button class="link-btn" @click="popStash(state.stashDetail.stash)">弹出储藏</button>
+                <button class="link-btn" @click="createBranchFromStash(state.stashDetail.stash)">
+                  从储藏创建分支…
+                </button>
+                <button class="link-btn danger-text" @click="dropStash(state.stashDetail.stash)">
+                  丢弃储藏
+                </button>
+                <button
+                  v-if="state.stashDetail.files.length > 0"
+                  class="link-btn"
+                  @click="openAllStashFiles"
+                >
+                  打开全部更改
+                </button>
+              </div>
+            </div>
+            <div class="section-head">
+              <span>变更文件</span>
+              <span class="count">{{ state.stashDetail.files.length }}</span>
+            </div>
+            <div
+              v-for="file in state.stashDetail.files"
+              :key="file.path"
+              class="commit-file-row"
+              :title="file.origPath ? `${file.origPath} → ${file.path}` : file.path"
+              @click="openStashFile(file)"
+            >
+              <span class="status-letter" :class="statusLetterClass(commitFileLetter(file.status))">
+                {{ commitFileLetter(file.status) }}
+              </span>
+              <span class="file-name ellipsis">
+                <span class="file-base">{{ splitGitPath(file.path).name }}</span>
+                <span v-if="splitGitPath(file.path).dir" class="file-dir">
+                  {{ splitGitPath(file.path).dir }}</span
+                >
+                <span v-if="file.origPath" class="orig"> ← {{ file.origPath }}</span>
+              </span>
+              <span
+                v-if="commitFileStats(file)"
+                class="file-stats"
+                :class="{ binary: typeof file.additions !== 'number' }"
+              >
+                {{ commitFileStats(file) }}
+              </span>
+              <button
+                class="icon-mini stash-restore-btn"
+                title="将此文件从储藏恢复到工作区"
+                @click.stop="restoreStashFile(file)"
+              >
+                <i class="codicon codicon-reply"></i>
+              </button>
+            </div>
+            <div v-if="state.stashDetail.files.length === 0" class="empty-hint">
+              该储藏没有文件变更
             </div>
           </div>
+        </template>
+        <div v-else-if="state?.stashDetailLoading" class="empty-hint">正在读取储藏内容…</div>
+        <template v-else>
+        <GitCommitBox
+          :workspace-id="workspaceId"
+          @show-output="showOutput = true"
+          @identity-error="identityOpen = true"
+        />
+        <div class="git-scroll">
+          <div v-if="status.files.length === 0" class="empty-hint">
+            <i class="codicon codicon-check"></i>
+            <span>工作区干净，没有未提交的更改</span>
+          </div>
+
+          <section v-if="conflictedFiles.length > 0" class="group">
+            <div class="group-head" @click="toggleGroup('merge')">
+              <i class="codicon" :class="isGroupCollapsed('merge') ? 'codicon-chevron-right' : 'codicon-chevron-down'"></i>
+              <span class="group-title">合并的更改</span>
+              <span class="count">{{ conflictedFiles.length }}</span>
+              <span class="spacer"></span>
+              <span class="group-actions" @click.stop>
+                <button class="icon-mini" title="全部暂存合并更改" @click="stageAllMerge">
+                  <i class="codicon codicon-check"></i>
+                </button>
+              </span>
+            </div>
+            <GitFileList
+              v-show="!isGroupCollapsed('merge')"
+              :files="conflictedFiles"
+              :staged="false"
+              :mode="viewMode"
+              :selected="selectedKeys"
+              @open-diff="(file) => handleOpenDiff(file, false)"
+              @open-merge="openMerge"
+              @stage="(file) => stageFiles([file])"
+              @discard="(file) => discardFiles([file])"
+              @select="(payload) => handleSelect(payload, false, conflictedFiles)"
+              @context="(payload) => openFileMenu(payload.event, payload.file, false)"
+            />
+          </section>
+
+          <section v-if="stagedFiles.length > 0" class="group">
+            <div class="group-head" @click="toggleGroup('staged')">
+              <i class="codicon" :class="isGroupCollapsed('staged') ? 'codicon-chevron-right' : 'codicon-chevron-down'"></i>
+              <span class="group-title">已暂存的更改</span>
+              <span class="count">{{ stagedFiles.length }}</span>
+              <span class="spacer"></span>
+              <span class="group-actions" @click.stop>
+                <button class="icon-mini" title="打开已暂存的更改" @click="openAllDiffs(stagedFiles, true)">
+                  <i class="codicon codicon-diff"></i>
+                </button>
+                <button class="icon-mini" title="全部取消暂存" @click="unstageAllStaged">
+                  <i class="codicon codicon-remove"></i>
+                </button>
+              </span>
+            </div>
+            <GitFileList
+              v-show="!isGroupCollapsed('staged')"
+              :files="stagedFiles"
+              :staged="true"
+              :mode="viewMode"
+              :selected="selectedKeys"
+              @open-diff="(file) => handleOpenDiff(file, true)"
+              @open-merge="openMerge"
+              @stage="(file) => stageFiles([file])"
+              @unstage="(file) => unstageFiles([file])"
+              @discard="(file) => discardFiles([file])"
+              @select="(payload) => handleSelect(payload, true, stagedFiles)"
+              @context="(payload) => openFileMenu(payload.event, payload.file, true)"
+            />
+          </section>
+
+          <section v-if="changeFiles.length > 0" class="group">
+            <div class="group-head" @click="toggleGroup('changes')">
+              <i class="codicon" :class="isGroupCollapsed('changes') ? 'codicon-chevron-right' : 'codicon-chevron-down'"></i>
+              <span class="group-title">更改</span>
+              <span class="count">{{ changeFiles.length }}</span>
+              <span class="spacer"></span>
+              <span class="group-actions" @click.stop>
+                <button class="icon-mini" title="打开更改" @click="openAllDiffs(changeFiles, false)">
+                  <i class="codicon codicon-diff"></i>
+                </button>
+                <button class="icon-mini" title="全部暂存" @click="stageAllChanges">
+                  <i class="codicon codicon-plus"></i>
+                </button>
+                <button class="icon-mini danger" title="放弃全部更改" @click="discardAllChanges">
+                  <i class="codicon codicon-discard"></i>
+                </button>
+              </span>
+            </div>
+            <GitFileList
+              v-show="!isGroupCollapsed('changes')"
+              :files="changeFiles"
+              :staged="false"
+              :mode="viewMode"
+              :selected="selectedKeys"
+              @open-diff="(file) => handleOpenDiff(file, false)"
+              @open-merge="openMerge"
+              @stage="(file) => stageFiles([file])"
+              @discard="(file) => discardFiles([file])"
+              @select="(payload) => handleSelect(payload, false, changeFiles)"
+              @context="(payload) => openFileMenu(payload.event, payload.file, false)"
+            />
+          </section>
+
+          <section v-if="stashes.length > 0" class="group">
+            <div class="group-head" @click="toggleGroup('stashes')">
+              <i class="codicon" :class="isGroupCollapsed('stashes') ? 'codicon-chevron-right' : 'codicon-chevron-down'"></i>
+              <span class="group-title">储藏</span>
+              <span class="count">{{ stashes.length }}</span>
+              <span class="spacer"></span>
+              <span class="group-actions" @click.stop>
+                <button class="icon-mini danger" title="丢弃全部储藏" @click="dropAllStashes">
+                  <i class="codicon codicon-trash"></i>
+                </button>
+              </span>
+            </div>
+            <template v-if="!isGroupCollapsed('stashes')">
+              <div
+                v-for="stash in stashes"
+                :key="stash.ref"
+                class="stash-row"
+                :title="`${stash.ref} · ${stash.message}`"
+                @click="openStash(stash)"
+              >
+                <i class="codicon codicon-archive stash-icon"></i>
+                <span class="stash-message ellipsis">{{ stash.message }}</span>
+                <span v-if="stash.date" class="stash-date">{{ formatRelativeTime(stash.date) }}</span>
+                <span class="row-actions" @click.stop>
+                  <button class="icon-mini" title="应用储藏（保留在列表）" @click="applyStash(stash)">
+                    <i class="codicon codicon-reply"></i>
+                  </button>
+                  <button class="icon-mini" title="弹出储藏（应用并从列表移除）" @click="popStash(stash)">
+                    <i class="codicon codicon-arrow-up"></i>
+                  </button>
+                  <button class="icon-mini danger" title="丢弃储藏" @click="dropStash(stash)">
+                    <i class="codicon codicon-trash"></i>
+                  </button>
+                </span>
+              </div>
+            </template>
+          </section>
         </div>
+        </template>
       </div>
 
-      <!-- 历史 -->
-      <div v-else class="git-body">
+      <!-- 图表 / 历史 -->
+      <div v-else class="git-history">
         <template v-if="state?.commitDetail">
-          <div class="detail-head">
-            <button class="link-btn" @click="backToLog">← 返回历史</button>
-          </div>
-          <div class="commit-meta">
-            <div class="commit-subject">{{ state.commitDetail.commit.subject }}</div>
-            <div class="commit-info">
-              {{ state.commitDetail.commit.author }} · {{ formatDateTime(state.commitDetail.commit.date) }}
+          <div class="git-scroll">
+            <div class="detail-head">
+              <button class="link-btn back-btn" @click="backToLog">
+                <i class="codicon codicon-arrow-left"></i>
+                <span>返回图表</span>
+              </button>
             </div>
-            <div class="commit-sha">{{ state.commitDetail.commit.sha }}</div>
-            <div v-if="(state.commitDetail.commit.parents ?? []).length > 0" class="commit-parents">
-              父提交：
-              <span v-for="parent in state.commitDetail.commit.parents" :key="parent" class="parent-sha">{{ parent.slice(0, 7) }}</span>
+            <div class="commit-meta">
+              <div class="commit-subject">{{ state.commitDetail.commit.subject }}</div>
+              <div class="commit-info">
+                <i class="codicon codicon-account"></i>
+                <span>{{ state.commitDetail.commit.author }}</span>
+                <span>·</span>
+                <span>{{ formatDateTime(state.commitDetail.commit.date) }}</span>
+              </div>
+              <div class="commit-sha-row">
+                <span class="commit-sha">{{ state.commitDetail.commit.sha }}</span>
+                <button class="icon-mini" title="复制提交 SHA" @click="copyCommitSha">
+                  <i class="codicon codicon-copy"></i>
+                </button>
+              </div>
+              <div v-if="(state.commitDetail.commit.parents ?? []).length > 0" class="commit-parents">
+                <span>父提交：</span>
+                <button
+                  v-for="parent in state.commitDetail.commit.parents"
+                  :key="parent"
+                  class="parent-link"
+                  :title="parent"
+                  @click="openCommit(parent)"
+                >
+                  {{ parent.slice(0, 7) }}
+                </button>
+              </div>
+              <pre v-if="state.commitDetail.commit.body" class="commit-body">{{ state.commitDetail.commit.body }}</pre>
+              <div v-if="commitStats.has" class="commit-stats">
+                <span>{{ state.commitDetail.files.length }} 个文件</span>
+                <span class="stat-add">+{{ commitStats.additions }}</span>
+                <span class="stat-del">-{{ commitStats.deletions }}</span>
+              </div>
+              <div class="commit-actions-row">
+                <button class="link-btn" @click="copyCommitMessage">复制提交信息</button>
+                <button class="link-btn" @click="revertCommit(state.commitDetail.commit.sha)">回滚</button>
+                <button class="link-btn" @click="cherryPickCommit(state.commitDetail.commit.sha)">Cherry-Pick</button>
+                <button class="link-btn" @click="createBranchFromCommit(state.commitDetail.commit.sha)">
+                  新建分支…
+                </button>
+                <button class="link-btn" @click="createTagAtCommit(state.commitDetail.commit.sha)">
+                  创建标签…
+                </button>
+                <el-dropdown trigger="click" @command="resetCommand">
+                  <button class="link-btn">重置到此提交 ▾</button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="soft">Soft（保留暂存区和工作区）</el-dropdown-item>
+                      <el-dropdown-item command="mixed">Mixed（保留工作区）</el-dropdown-item>
+                      <el-dropdown-item command="hard" divided>Hard（丢弃所有修改）</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
             </div>
-            <pre v-if="state.commitDetail.commit.body" class="commit-body">{{ state.commitDetail.commit.body }}</pre>
-            <div class="commit-actions-row">
-              <button class="link-btn" @click="copySha(state.commitDetail.commit.sha)">复制 SHA</button>
-              <button class="link-btn" @click="revertCommit(state.commitDetail.commit.sha)">回滚</button>
-              <button class="link-btn" @click="cherryPickCommit(state.commitDetail.commit.sha)">Cherry-Pick</button>
-              <el-dropdown trigger="click" @command="resetCommand">
-                <button class="link-btn">重置到此提交 ▾</button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="soft">Soft（保留暂存区和工作区）</el-dropdown-item>
-                    <el-dropdown-item command="mixed">Mixed（保留工作区）</el-dropdown-item>
-                    <el-dropdown-item command="hard" divided>Hard（丢弃所有修改）</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
+            <div class="section-head">
+              <span>变更文件</span>
+              <span class="count">{{ state.commitDetail.files.length }}</span>
+              <span class="spacer"></span>
+              <button
+                v-if="state.commitDetail.files.length > 0"
+                class="link-btn"
+                @click="openAllCommitFiles"
+              >
+                打开全部更改
+              </button>
             </div>
-          </div>
-          <div class="section-head">
-            <span>变更文件</span>
-            <span class="count">{{ state.commitDetail.files.length }}</span>
-          </div>
-          <div
-            v-for="file in state.commitDetail.files"
-            :key="file.path"
-            class="file-row"
-            @click="openCommitFile(file)"
-          >
-            <span class="status-letter" :class="letterClass(gitStatusLetter(file.status.charAt(0)))">{{ gitStatusLetter(file.status.charAt(0)) }}</span>
-            <span class="file-name ellipsis" :title="file.path">{{ file.path }}</span>
+            <div
+              v-for="file in state.commitDetail.files"
+              :key="file.path"
+              class="commit-file-row"
+              :title="file.origPath ? `${file.origPath} → ${file.path}` : file.path"
+              @click="openCommitFile(file)"
+            >
+              <span class="status-letter" :class="statusLetterClass(commitFileLetter(file.status))">
+                {{ commitFileLetter(file.status) }}
+              </span>
+              <span class="file-name ellipsis">
+                <span class="file-base">{{ splitGitPath(file.path).name }}</span>
+                <span v-if="splitGitPath(file.path).dir" class="file-dir">
+                  {{ splitGitPath(file.path).dir }}</span
+                >
+                <span v-if="file.origPath" class="orig"> ← {{ file.origPath }}</span>
+              </span>
+              <span
+                v-if="commitFileStats(file)"
+                class="file-stats"
+                :class="{ binary: typeof file.additions !== 'number' }"
+              >
+                {{ commitFileStats(file) }}
+              </span>
+            </div>
           </div>
         </template>
         <template v-else>
-          <GitGraph
-            :commits="state?.graph ?? []"
-            :unpushed="state?.unpushed ?? []"
-            :local-branches="localBranchNames"
-            :loading="state?.graphLoading || (!state?.graphLoaded && (state?.logLoading ?? false))"
-            @select="openCommit"
-          />
+          <div class="history-toolbar">
+            <span class="history-title">提交图谱</span>
+            <span
+              v-if="!graphHasFilter && state?.graphHasMore === false && (state?.graph.length ?? 0) > 0"
+              class="history-count"
+            >
+              {{ state?.graph.length }} 个提交
+            </span>
+            <span class="spacer"></span>
+            <el-dropdown trigger="click" max-height="320px" @command="onGraphRefCommand">
+              <button class="filter-btn" title="按引用过滤提交历史">
+                <i class="codicon codicon-filter"></i>
+                <span class="ellipsis">{{ graphRefLabel }}</span>
+                <i class="codicon codicon-chevron-down"></i>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="clear">
+                    <span class="graph-ref-item">
+                      <i class="codicon" :class="(state?.graphRefs.length ?? 0) === 0 ? 'codicon-check' : ''"></i>
+                      <span>全部引用</span>
+                    </span>
+                  </el-dropdown-item>
+                  <el-dropdown-item command="head">
+                    <span class="graph-ref-item">
+                      <i
+                        class="codicon"
+                        :class="state?.graphRefs.includes('__head__') ? 'codicon-check' : ''"
+                      ></i>
+                      <span>当前分支</span>
+                    </span>
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="localBranches.length > 0" divided disabled>
+                    分支
+                  </el-dropdown-item>
+                  <el-dropdown-item
+                    v-for="branch in localBranches"
+                    :key="'gb:' + branch.name"
+                    :command="'ref:' + branch.name"
+                  >
+                    <span class="graph-ref-item">
+                      <i
+                        class="codicon"
+                        :class="state?.graphRefs.includes(branch.name) ? 'codicon-check' : ''"
+                      ></i>
+                      <span class="ellipsis">{{ branch.name }}</span>
+                      <span v-if="branch.current" class="graph-ref-current">当前</span>
+                    </span>
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="remoteBranches.length > 0" divided disabled>
+                    远端分支
+                  </el-dropdown-item>
+                  <el-dropdown-item
+                    v-for="branch in remoteBranches"
+                    :key="'gr:' + branch.name"
+                    :command="'ref:' + branch.name"
+                  >
+                    <span class="graph-ref-item">
+                      <i
+                        class="codicon"
+                        :class="state?.graphRefs.includes(branch.name) ? 'codicon-check' : ''"
+                      ></i>
+                      <span class="ellipsis">{{ branch.name }}</span>
+                    </span>
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="tags.length > 0" divided disabled>标签</el-dropdown-item>
+                  <el-dropdown-item
+                    v-for="tag in tags"
+                    :key="'gt:' + tag.name"
+                    :command="'ref:' + tag.name"
+                  >
+                    <span class="graph-ref-item">
+                      <i
+                        class="codicon"
+                        :class="state?.graphRefs.includes(tag.name) ? 'codicon-check' : ''"
+                      ></i>
+                      <span class="ellipsis">{{ tag.name }}</span>
+                    </span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <button class="icon-mini" title="刷新提交历史" @click="refreshHistory">
+              <i class="codicon codicon-refresh"></i>
+            </button>
+          </div>
+          <div class="history-search-row">
+            <i class="codicon codicon-search"></i>
+            <input
+              v-model="graphSearch"
+              class="graph-search-input"
+              type="text"
+              placeholder="搜索提交信息…"
+              spellcheck="false"
+              @input="onGraphSearchInput"
+              @keydown.enter.prevent="applyGraphSearch"
+            />
+            <button
+              v-if="graphSearch"
+              class="icon-mini"
+              title="清除搜索"
+              @click="clearGraphSearch"
+            >
+              <i class="codicon codicon-close"></i>
+            </button>
+          </div>
+          <div class="git-scroll">
+            <GitGraph
+              :commits="state?.graph ?? []"
+              :unpushed="state?.unpushed ?? []"
+              :local-branches="localBranchNames"
+              :loading="state?.graphLoading || (!state?.graphLoaded && (state?.logLoading ?? false))"
+              :loading-more="state?.graphLoadingMore ?? false"
+              :has-more="state?.graphHasMore ?? false"
+              :empty-text="graphHasFilter ? '没有匹配过滤条件的提交' : '暂无提交记录'"
+              @select="openCommit"
+              @contextmenu="openGraphMenu"
+              @load-more="loadMoreGraph"
+            />
+          </div>
         </template>
       </div>
     </template>
 
     <div v-else-if="status && !status.isRepo" class="git-empty">
+      <i class="codicon codicon-source-control empty-icon"></i>
       <div class="git-empty-title">当前工作空间不是 Git 仓库</div>
-      <div class="git-empty-tip">在终端中执行 git init 或切换到已初始化仓库的目录后，刷新即可看到状态。</div>
-      <button class="link-btn" @click="refresh">重新检测</button>
+      <div class="git-empty-tip">初始化仓库后即可在此管理更改、分支与提交历史。</div>
+      <div class="git-empty-actions">
+        <button class="primary-btn" :disabled="initializing" @click="initRepo">
+          {{ initializing ? '初始化中…' : '初始化仓库' }}
+        </button>
+        <button class="primary-btn secondary" @click="cloneRepo">克隆仓库…</button>
+        <button class="link-btn" @click="refreshAll">重新检测</button>
+      </div>
     </div>
     <div v-else-if="state?.loading" class="empty-hint">正在读取 Git 状态…</div>
     <div v-else class="empty-hint">等待 Git 状态…</div>
@@ -1060,6 +2203,13 @@ onBeforeUnmount(() => {
       :items="fileMenuItems"
       @close="closeFileMenu"
     />
+    <ContextMenu
+      v-if="graphMenu"
+      :x="graphMenu.x"
+      :y="graphMenu.y"
+      :items="graphMenuItems"
+      @close="graphMenu = null"
+    />
 
     <ConflictMergeDialog
       v-if="mergePath"
@@ -1068,6 +2218,9 @@ onBeforeUnmount(() => {
       @close="mergePath = ''"
       @resolved="mergePath = ''"
     />
+
+    <GitRemotesDialog v-if="remotesOpen" :workspace-id="workspaceId" @close="remotesOpen = false" />
+    <GitIdentityDialog v-if="identityOpen" :workspace-id="workspaceId" @close="identityOpen = false" />
   </div>
 </template>
 
@@ -1085,121 +2238,83 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 6px 0 8px;
+  padding: 0 6px 0 6px;
   border-bottom: 1px solid var(--border-subtle);
 }
 .git-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-.branch-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  max-width: 100%;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font-size: 12.5px;
-  cursor: pointer;
-  padding: 0 6px;
-  border-radius: 5px;
-  min-width: 0;
-  flex: 1;
-}
-.branch-btn:hover {
-  background: var(--bg-hover);
-}
-.branch-icon {
-  color: var(--purple);
-  font-size: 13px;
-  flex-shrink: 0;
-}
-.branch-name {
-  min-width: 0;
-  font-weight: 500;
-}
-.ab {
-  display: inline-flex;
-  gap: 4px;
-  color: var(--text-muted);
   font-size: 11px;
-  flex-shrink: 0;
-}
-.caret {
+  font-weight: 600;
   color: var(--text-muted);
-  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding-left: 4px;
 }
-.branch-item {
+.icon-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
-  max-width: 280px;
-  min-width: 0;
-}
-.branch-item-name {
-  flex: 1;
-  min-width: 0;
-}
-.branch-track {
-  flex-shrink: 0;
-  font-size: 10.5px;
-  color: var(--text-muted);
-}
-.branch-tag {
-  flex-shrink: 0;
-  font-size: 10px;
-  color: var(--text-muted);
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  padding: 0 4px;
-  line-height: 14px;
-}
-.branch-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  flex-shrink: 0;
-  opacity: 0;
-}
-.branch-item:hover .branch-actions {
-  opacity: 1;
-}
-.branch-actions .mini-btn {
-  width: 18px;
-  height: 18px;
-  font-size: 10.5px;
-}
-.branch-section {
-  font-size: 11px !important;
-  color: var(--text-muted) !important;
-  cursor: default !important;
-  min-height: 22px !important;
-  line-height: 22px !important;
-}
-.stash-btn {
+  justify-content: center;
+  padding: 0;
   font-size: 14px;
+  flex-shrink: 0;
 }
-.conflict-banner {
-  margin: 0 8px 6px;
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: var(--danger-soft);
+.icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.icon-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sync-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.sync-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.sync-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.sync-btn .codicon {
+  font-size: 13px;
+}
+.sync-pending {
+  color: var(--yellow);
+  border-color: color-mix(in srgb, var(--yellow) 45%, transparent);
+}
+.sync-behind {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 45%, transparent);
+}
+.sync-warn {
   color: var(--red-text);
-  font-size: 11.5px;
-  line-height: 1.5;
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
 }
-.check {
-  width: 12px;
-  color: var(--green);
+.sync-synced {
+  color: var(--text-dim);
 }
 .seg {
   display: flex;
+  align-items: center;
   gap: 2px;
   padding: 6px 8px;
   flex-shrink: 0;
@@ -1226,6 +2341,10 @@ onBeforeUnmount(() => {
   border-color: var(--border-strong);
   color: var(--text);
 }
+.seg-view-btn {
+  width: 26px;
+  height: 26px;
+}
 .badge {
   background: var(--bg-active);
   color: var(--text-dim);
@@ -1234,58 +2353,46 @@ onBeforeUnmount(() => {
   padding: 0 6px;
   line-height: 15px;
 }
-.push-status {
+.operation-banner {
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 0 8px 6px;
   padding: 5px 8px;
   border-radius: 6px;
-  background: var(--bg-panel-2);
-  border: 1px solid var(--border-subtle);
-  font-size: 11.5px;
-  color: var(--text-dim);
-  flex-shrink: 0;
-}
-.push-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  flex-shrink: 0;
-}
-.push-text {
-  flex: 1;
-  min-width: 0;
-}
-.push-fetch {
-  flex-shrink: 0;
-}
-.push-fetch:disabled {
-  color: var(--text-muted);
-  cursor: default;
-  text-decoration: none;
-}
-.push-synced .push-dot {
-  background: var(--green);
-}
-.push-pending {
+  background: var(--warn-bg);
   color: var(--yellow);
+  font-size: 11.5px;
+  flex-shrink: 0;
 }
-.push-pending .push-dot {
-  background: var(--yellow);
+.operation-banner .codicon {
+  font-size: 13px;
+  flex-shrink: 0;
 }
-.push-behind {
-  color: var(--cyan);
+.operation-text {
+  min-width: 0;
+  font-weight: 500;
 }
-.push-behind .push-dot {
-  background: var(--cyan);
+.banner-btn {
+  height: 21px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
 }
-.push-warn {
-  color: var(--red-text);
+.banner-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
 }
-.push-warn .push-dot {
-  background: var(--red);
+.banner-btn.primary {
+  border-color: var(--focus);
+}
+.banner-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .git-error {
   margin: 0 8px 6px;
@@ -1295,12 +2402,454 @@ onBeforeUnmount(() => {
   color: var(--red-text);
   font-size: 11.5px;
   word-break: break-all;
+  flex-shrink: 0;
 }
-.git-body {
+.output-bar {
+  margin: 0 8px 6px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+  max-height: 180px;
+  overflow: auto;
+}
+.git-output {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  max-height: 140px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--bg-panel-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.link-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent-hover);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+.git-changes,
+.git-history {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.git-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding-bottom: 10px;
+}
+.empty-hint {
+  padding: 14px 10px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.empty-hint .codicon {
+  color: var(--green);
+}
+.group {
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 4px;
+  margin-bottom: 2px;
+}
+.group:last-child {
+  border-bottom: none;
+}
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px 0 6px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-dim);
+}
+.group-head:hover {
+  background: var(--bg-hover);
+}
+.group-head > .codicon {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.group-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.1px;
+}
+.count {
+  background: var(--bg-panel-2);
+  border-radius: 8px;
+  padding: 0 6px;
+  font-weight: 400;
+  font-size: 10.5px;
+  line-height: 15px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.spacer {
+  flex: 1;
+}
+.group-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+  opacity: 0;
+}
+.group-head:hover .group-actions,
+.group-head:focus-within .group-actions {
+  opacity: 1;
+}
+.icon-mini {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.icon-mini:hover {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.icon-mini.danger:hover {
+  background: var(--danger-soft);
+  color: var(--red-text);
+}
+.stash-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px 0 20px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.stash-row:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.stash-icon {
+  color: var(--purple);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.stash-message {
+  flex: 1;
+  min-width: 0;
+}
+.stash-date {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.stash-row .row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+  opacity: 0;
+}
+.stash-row:hover .row-actions,
+.stash-row:focus-within .row-actions {
+  opacity: 1;
+}
+.repo-bar {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 6px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-panel-2);
+}
+.repo-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 22px;
+  min-width: 0;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.repo-picker-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.repo-picker-btn > .codicon:first-child {
+  font-size: 12px;
+  color: var(--cyan);
+  flex-shrink: 0;
+}
+.repo-picker-btn > .codicon:last-child {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.repo-name {
+  min-width: 0;
+  color: var(--text);
+  font-weight: 500;
+}
+.repo-rel {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.repo-kind {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  font-size: 9.5px;
+  line-height: 14px;
+  color: var(--text-muted);
+}
+.repo-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 280px;
+  min-width: 0;
+}
+.repo-item .codicon {
+  flex-shrink: 0;
+  width: 14px;
+  font-size: 12px;
+}
+.repo-item-rel {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.history-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px 0 10px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.history-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.history-count {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 130px;
+  height: 21px;
+  padding: 0 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.filter-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.filter-btn .codicon {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.graph-ref-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 260px;
+  min-width: 0;
+}
+.graph-ref-item .codicon {
+  width: 14px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.graph-ref-current {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.history-search-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px 4px;
+  flex-shrink: 0;
+}
+.history-search-row > .codicon-search {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.graph-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text);
+  font-size: 11.5px;
+  font-family: inherit;
+  outline: none;
+}
+.graph-search-input:focus {
+  border-color: var(--focus);
+}
+.danger-text {
+  color: var(--red-text) !important;
+}
+.detail-head {
+  padding: 8px 10px 2px;
+}
+.back-btn {
+  font-size: 12px;
+}
+.commit-meta {
+  margin: 4px 10px 8px;
+  padding: 10px;
+  background: var(--bg-panel-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.commit-subject {
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 500;
+  word-break: break-word;
+}
+.commit-info {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.commit-info .codicon {
+  font-size: 12px;
+}
+.commit-sha-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+.commit-sha {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+.commit-parents {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.parent-link {
+  border: none;
+  background: transparent;
+  color: var(--accent-hover);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.parent-link:hover {
+  text-decoration: underline;
+}
+.commit-body {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.commit-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.stat-add {
+  color: var(--green);
+}
+.stat-del {
+  color: var(--red-text);
+}
+.commit-actions-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.commit-actions-row .link-btn {
+  padding: 0;
 }
 .section-head {
   display: flex;
@@ -1314,46 +2863,35 @@ onBeforeUnmount(() => {
 }
 .section-head .count {
   background: var(--bg-panel-2);
-  border-radius: 8px;
-  padding: 0 6px;
-  font-weight: 400;
-  font-size: 10.5px;
 }
-.spacer {
-  flex: 1;
-}
-.link-btn {
-  border: none;
-  background: transparent;
-  color: var(--accent-hover);
-  font-size: 11.5px;
-  cursor: pointer;
-  padding: 0 2px;
-}
-.link-btn:hover {
-  text-decoration: underline;
-}
-.file-row {
+.commit-file-row {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 8px 4px 12px;
+  gap: 6px;
   height: 26px;
+  padding: 0 8px 0 12px;
   cursor: pointer;
   font-size: 12.5px;
   color: var(--text-dim);
 }
-.file-row:hover {
+.commit-file-row:hover {
   background: var(--bg-hover);
   color: var(--text);
 }
+.commit-file-row .stash-restore-btn {
+  opacity: 0;
+  flex-shrink: 0;
+}
+.commit-file-row:hover .stash-restore-btn {
+  opacity: 1;
+}
 .status-letter {
   width: 14px;
+  flex-shrink: 0;
   text-align: center;
   font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 700;
-  flex-shrink: 0;
 }
 .s-yellow {
   color: var(--yellow);
@@ -1373,312 +2911,27 @@ onBeforeUnmount(() => {
 .file-name {
   flex: 1;
   min-width: 0;
+  white-space: nowrap;
+}
+.file-base {
+  color: var(--text);
+}
+.file-dir {
+  color: var(--text-muted);
+  font-size: 11.5px;
 }
 .orig {
   color: var(--text-muted);
   font-size: 11px;
 }
-.row-actions {
-  display: flex;
-  gap: 2px;
+.file-stats {
   flex-shrink: 0;
-  opacity: 0;
-}
-.file-row:hover .row-actions {
-  opacity: 1;
-}
-.mini-btn {
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-dim);
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-}
-.mini-btn:hover {
-  background: var(--bg-active);
-  color: var(--text);
-}
-.mini-btn.danger:hover {
-  background: var(--danger-soft);
-  color: var(--red-text);
-}
-.commit-box {
-  margin: 12px 10px 4px;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 10px;
-}
-.commit-input {
-  width: 100%;
-  resize: vertical;
-  min-height: 62px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  color: var(--text);
-  padding: 7px 9px;
-  font-size: 12.5px;
-  font-family: inherit;
-  outline: none;
-}
-.commit-input:focus {
-  border-color: var(--focus);
-}
-.commit-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 8px;
-}
-.commit-hint {
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-.amend-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11.5px;
-  color: var(--text-dim);
-  cursor: pointer;
-  user-select: none;
-}
-.amend-toggle input {
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-.amend-toggle.disabled {
-  color: var(--text-muted);
-  cursor: default;
-}
-.commit-btn-group {
-  display: inline-flex;
-  align-items: stretch;
-}
-.commit-btn-group .commit-btn {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-.commit-more {
-  height: 28px;
-  width: 24px;
-  border: none;
-  border-left: 1px solid var(--border-subtle);
-  border-radius: 0 6px 6px 0;
-  background: var(--btn-primary);
-  color: var(--on-accent);
-  font-size: 11px;
-  cursor: pointer;
-  padding: 0;
-}
-.commit-more:hover {
-  background: var(--btn-primary-hover);
-}
-.commit-more:disabled {
-  background: var(--bg-active);
-  color: var(--text-muted);
-  cursor: default;
-}
-.file-check {
-  margin: 0 1px 0 0;
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-.output-bar {
-  margin: 0 8px 6px;
-  font-size: 11.5px;
-  flex-shrink: 0;
-}
-.git-output {
-  margin: 6px 0 0;
-  padding: 6px 8px;
-  max-height: 140px;
-  overflow: auto;
-  border-radius: 6px;
-  background: var(--bg-panel-2);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-dim);
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.commit-btn {
-  height: 28px;
-  padding: 0 16px;
-  border: none;
-  border-radius: 6px;
-  background: var(--btn-primary);
-  color: var(--on-accent);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.commit-btn:hover {
-  background: var(--btn-primary-hover);
-}
-.commit-btn:disabled {
-  background: var(--bg-active);
-  color: var(--text-muted);
-  cursor: default;
-}
-.log-row {
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  cursor: pointer;
-}
-.log-row:hover {
-  background: var(--bg-hover);
-}
-.log-row.unpushed {
-  background: var(--warn-bg);
-}
-.log-row.unpushed:hover {
-  background: var(--warn-bg);
-  filter: brightness(1.15);
-}
-.log-subject {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  margin-bottom: 2px;
-}
-.subject-text {
-  flex: 1;
-  min-width: 0;
-  color: var(--text);
-  font-size: 12.5px;
-}
-.log-unpushed {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--yellow);
-  color: var(--bg-sidebar);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-  pointer-events: none;
-}
-.push-go {
-  flex-shrink: 0;
-}
-.log-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-muted);
 }
-.log-sha {
-  font-family: var(--font-mono);
-  color: var(--accent-hover);
-}
-.log-time {
-  margin-left: auto;
-  white-space: nowrap;
-}
-.detail-head {
-  padding: 8px 10px 2px;
-}
-.commit-meta {
-  margin: 4px 10px 8px;
-  padding: 10px;
-  background: var(--bg-panel-2);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-}
-.commit-subject {
-  font-size: 13px;
-  color: var(--text);
-  font-weight: 500;
-  word-break: break-word;
-}
-.commit-info {
-  margin-top: 6px;
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-.commit-sha {
-  margin-top: 3px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  word-break: break-all;
-}
-.commit-parents {
-  margin-top: 5px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-.parent-sha {
-  font-family: var(--font-mono);
-  color: var(--accent-hover);
-  margin-right: 6px;
-}
-.commit-body {
-  margin: 8px 0 0;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--text-dim);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.commit-actions-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
-}
-.commit-actions-row .link-btn {
-  padding: 0;
-}
-.stash-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 8px 0 12px;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-.stash-row:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.stash-icon {
-  color: var(--purple);
-  font-size: 11px;
-  flex-shrink: 0;
-}
-.stash-message {
-  flex: 1;
-  min-width: 0;
-}
-.stash-row:hover .row-actions {
-  opacity: 1;
+.file-stats.binary {
+  font-style: italic;
 }
 .git-empty {
   flex: 1;
@@ -1690,6 +2943,10 @@ onBeforeUnmount(() => {
   padding: 24px;
   text-align: center;
 }
+.empty-icon {
+  font-size: 28px;
+  color: var(--text-muted);
+}
 .git-empty-title {
   color: var(--text-dim);
   font-size: 13px;
@@ -1698,5 +2955,49 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.6;
+}
+.git-empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+.primary-btn {
+  height: 28px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 6px;
+  background: var(--btn-primary);
+  color: var(--on-accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.primary-btn:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+}
+.primary-btn.secondary {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--text-dim);
+}
+.primary-btn.secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.primary-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.codicon-mod-spinning {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

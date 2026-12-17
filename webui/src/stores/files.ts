@@ -35,14 +35,30 @@ export interface OpenFile {
 }
 
 export interface DiffGitContext {
-  kind: 'worktree' | 'commit'
+  kind: 'worktree' | 'commit' | 'head' | 'stash'
   path: string
   origPath?: string
   staged?: boolean
   untracked?: boolean
   sha?: string
   status?: string
+  stashRef?: string
 }
+
+export interface MultiDiffFileEntry {
+  path: string
+  origPath?: string
+  status: string
+  additions?: number | null
+  deletions?: number | null
+  untracked?: boolean
+}
+
+export type MultiDiffContext =
+  | { kind: 'commit'; sha: string; files: MultiDiffFileEntry[] }
+  | { kind: 'stash'; stashRef: string; files: MultiDiffFileEntry[] }
+  | { kind: 'compare'; base: string; target: string; files: MultiDiffFileEntry[] }
+  | { kind: 'worktree'; staged: boolean; files: MultiDiffFileEntry[] }
 
 export interface DiffTab {
   id: string
@@ -58,7 +74,11 @@ export interface DiffTab {
   error: string
   sideBySide: boolean
   hunks: GitHunk[]
+  originalImage?: string
+  modifiedImage?: string
   gitContext?: DiffGitContext
+  multi?: MultiDiffContext
+  multiActivePath?: string
 }
 
 export interface WorkspaceFilesState {

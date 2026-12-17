@@ -14,10 +14,13 @@ const props = defineProps<{
   blameText?: string
   blameLine?: number
   revealLine?: number
+  showGitDecorations?: boolean
+  showBlame?: boolean
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
   (e: 'cursor-line', line: number): void
+  (e: 'blame-click'): void
 }>()
 const layout = useLayoutStore()
 
@@ -32,7 +35,7 @@ let blameWidgetNode: HTMLDivElement | null = null
 let blameWidgetVisible = false
 
 function buildGitDecorations(): monaco.editor.IModelDeltaDecoration[] {
-  if (!editor) return []
+  if (!editor || props.showGitDecorations === false) return []
   const currentModel = editor.getModel()
   if (!currentModel) return []
   const maxLine = currentModel.getLineCount()
@@ -83,6 +86,16 @@ function createBlameWidget(): monaco.editor.IContentWidget {
   const domNode = document.createElement('div')
   domNode.className = 'git-blame-float'
   domNode.style.display = 'none'
+  domNode.title = '点击查看提交详情'
+  domNode.addEventListener('mousedown', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+  })
+  domNode.addEventListener('click', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('blame-click')
+  })
   blameWidgetNode = domNode
   return {
     getId: () => 'termdeck.git.blameFloat',
@@ -106,7 +119,12 @@ function refreshBlameWidget() {
   const position = editor.getPosition()
   const currentModel = editor.getModel()
   const text = props.blameText ?? ''
-  const show = !!text && !!position && !!currentModel && position.lineNumber === props.blameLine
+  const show =
+    !!text &&
+    props.showBlame !== false &&
+    !!position &&
+    !!currentModel &&
+    position.lineNumber === props.blameLine
   if (show) {
     blameWidgetNode.textContent = text
     blameWidgetNode.style.display = 'block'
@@ -185,6 +203,16 @@ watch(
 watch(
   () => [props.hunks, props.allAdded],
   () => refreshGitDecorations(),
+)
+
+watch(
+  () => props.showGitDecorations,
+  () => refreshGitDecorations(),
+)
+
+watch(
+  () => props.showBlame,
+  () => refreshBlameWidget(),
 )
 
 watch(
@@ -284,7 +312,8 @@ onBeforeUnmount(() => {
   border-left: 3px solid #f85149;
 }
 .git-blame-float {
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -294,5 +323,10 @@ onBeforeUnmount(() => {
   font-style: italic;
   font-size: 11.5px;
   background: color-mix(in srgb, var(--bg-editor) 72%, transparent);
+  border-radius: 3px;
+}
+.git-blame-float:hover {
+  color: var(--accent-hover);
+  background: color-mix(in srgb, var(--bg-editor) 90%, transparent);
 }
 </style>

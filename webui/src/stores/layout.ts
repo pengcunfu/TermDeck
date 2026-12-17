@@ -3,6 +3,8 @@ import { applyDocumentTheme, loadStoredTheme, storeTheme, type ThemeMode } from 
 
 const WORD_WRAP_KEY = 'termdeck.wordWrap'
 const RAIL_MODE_KEY = 'termdeck.workspaceRailMode'
+const GIT_QUICK_DIFF_KEY = 'termdeck.git.quickDiff'
+const GIT_BLAME_KEY = 'termdeck.git.blame'
 
 export type WorkspaceRailMode = 'icons' | 'list'
 
@@ -38,6 +40,24 @@ function storeWordWrap(value: boolean) {
   }
 }
 
+function loadStoredFlag(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw === null) return fallback
+    return raw === '1'
+  } catch {
+    return fallback
+  }
+}
+
+function storeStoredFlag(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, value ? '1' : '0')
+  } catch {
+    // 无痕/受限环境下忽略
+  }
+}
+
 export const useLayoutStore = defineStore('layout', {
   state: () => ({
     sidebarWidth: 280,
@@ -48,6 +68,10 @@ export const useLayoutStore = defineStore('layout', {
     theme: loadStoredTheme() as ThemeMode,
     wordWrap: loadStoredWordWrap(),
     workspaceRailMode: loadStoredRailMode(),
+    gitQuickDiff: loadStoredFlag(GIT_QUICK_DIFF_KEY, true),
+    gitBlame: loadStoredFlag(GIT_BLAME_KEY, true),
+    /** 当前活动编辑器光标行的 Blame 文本，由编辑器同步给底部状态栏显示。 */
+    statusBlame: '',
   }),
   actions: {
     setSidebarWidth(width: number) {
@@ -80,6 +104,23 @@ export const useLayoutStore = defineStore('layout', {
     },
     toggleWorkspaceRailMode() {
       this.setWorkspaceRailMode(this.workspaceRailMode === 'list' ? 'icons' : 'list')
+    },
+    setGitQuickDiff(value: boolean) {
+      this.gitQuickDiff = value
+      storeStoredFlag(GIT_QUICK_DIFF_KEY, value)
+    },
+    toggleGitQuickDiff() {
+      this.setGitQuickDiff(!this.gitQuickDiff)
+    },
+    setGitBlame(value: boolean) {
+      this.gitBlame = value
+      storeStoredFlag(GIT_BLAME_KEY, value)
+    },
+    toggleGitBlame() {
+      this.setGitBlame(!this.gitBlame)
+    },
+    setStatusBlame(text: string) {
+      this.statusBlame = text
     },
   },
 })

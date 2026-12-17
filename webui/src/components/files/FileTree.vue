@@ -412,14 +412,21 @@ const gitStatusMap = computed<Map<string, GitFileChange>>(() => {
   const wsPath = normalize(workspaces.workspaces.find((w) => w.id === props.workspaceId)?.path ?? '')
   const repoRoot = normalize(status.repoRoot ?? '')
   let prefix = ''
-  if (wsPath && repoRoot && wsPath.toLowerCase().startsWith(repoRoot.toLowerCase() + '/')) {
-    prefix = wsPath.slice(repoRoot.length + 1) + '/'
+  let prepend = ''
+  if (wsPath && repoRoot) {
+    if (wsPath.toLowerCase().startsWith(repoRoot.toLowerCase() + '/')) {
+      prefix = wsPath.slice(repoRoot.length + 1) + '/'
+    } else if (repoRoot.toLowerCase().startsWith(wsPath.toLowerCase() + '/')) {
+      prepend = repoRoot.slice(wsPath.length + 1) + '/'
+    }
   }
   for (const change of status.files) {
     let path = normalize(change.path)
     if (prefix) {
       if (!path.toLowerCase().startsWith(prefix.toLowerCase())) continue
       path = path.slice(prefix.length)
+    } else if (prepend) {
+      path = prepend + path
     }
     map.set(path, change)
   }

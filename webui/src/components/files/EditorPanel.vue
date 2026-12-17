@@ -3,13 +3,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { useWorkspacesStore } from '@/stores/workspaces'
-import { useFilesStore, type DiffTab, type OpenFile } from '@/stores/files'
+import { useFilesStore, type DiffTab, type MultiDiffFileEntry, type OpenFile } from '@/stores/files'
 import { useGitStore } from '@/stores/git'
 import { useLayoutStore } from '@/stores/layout'
 import type { GitHunk } from '@/bridge/contracts'
-import { fileUrl, formatBytes, formatRelativeTime, skillFileUrl } from '@/utils/format'
+import { fileUrl, formatBytes, formatRelativeTime, gitStatusLetter, skillFileUrl } from '@/utils/format'
+import { splitGitPath, statusLetterClass } from '@/components/git/gitUtils'
 import CodeEditor from './CodeEditor.vue'
-import DiffView from './DiffView.vue'
+import DiffPane from './DiffPane.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 
 const workspaces = useWorkspacesStore()
@@ -59,13 +60,45 @@ const allTabs = computed<EditorTabRef[]>(() => [
 
 const tabMenu = ref<{ x: number; y: number; tab: EditorTabRef } | null>(null)
 
+const activeWorktreeContext = computed(() => {
+  const diff = activeDiff.value
+  if (!diff) return null
+  if (diff.gitContext?.kind === 'worktree') return diff.gitContext
+  const multi = diff.multi
+  if (multi?.kind === 'worktree') {
+    const entry = multi.files.find((file) => file.path === diff.multiActivePath) ?? multi.files[0]
+    if (!entry) return null
+    return {
+      kind: 'worktree' as const,
+      path: entry.path,
+      origPath: entry.origPath,
+      staged: multi.staged,
+      untracked: !!entry.untracked && !multi.staged,
+    }
+  }
+  return null
+})
+
 const hunkActions = computed<('stage' | 'unstage' | 'discard')[]>(() => {
   const diff = activeDiff.value
-  const ctx = diff?.gitContext
-  if (!diff || !ctx || ctx.kind !== 'worktree' || ctx.untracked) return []
+  const ctx = activeWorktreeContext.value
+  if (!diff || !ctx || ctx.untracked) return []
   if ((diff.hunks ?? []).length === 0) return []
   return ctx.staged ? ['unstage'] : ['stage', 'discard']
 })
+
+function multiFileLetter(entry: MultiDiffFileEntry): string {
+  return gitStatusLetter((entry.status || 'M').slice(0, 1))
+}
+
+function multiFileStats(entry: MultiDiffFileEntry): string {
+  if (typeof entry.additions !== 'number' && typeof entry.deletions !== 'number') return ''
+  return `+${entry.additions ?? 0} -${entry.deletions ?? 0}`
+}
+
+function selectMultiFile(diff: DiffTab, entry: MultiDiffFileEntry) {
+  void git.selectMultiFile(wsId.value, diff, entry.path)
+}
 
 async function onHunkAction(payload: { action: 'stage' | 'unstage' | 'discard'; hunkIndex: number }) {
   const diff = activeDiff.value
@@ -98,6 +131,7 @@ const fileHunks = ref<GitHunk[]>([])
 const fileAllAdded = ref(false)
 const blameText = ref('')
 const blameLine = ref(0)
+let blameSha = ''
 const cursorLine = ref(1)
 let decorationTimer = 0
 let blameTimer = 0
@@ -111,11 +145,21 @@ function normalizePath(value: string): string {
 function repoRelativePath(repoRoot: string, filePath: string): string {
   const wsPath = normalizePath(workspaces.workspaces.find((w) => w.id === wsId.value)?.path ?? '')
   const root = normalizePath(repoRoot)
-  let prefix = ''
-  if (wsPath && root && wsPath.toLowerCase().startsWith(root.toLowerCase() + '/')) {
-    prefix = wsPath.slice(root.length + 1) + '/'
+  const rel = filePath.replace(/\\/g, '/')
+  if (wsPath && root) {
+    const wsLower = wsPath.toLowerCase()
+    const rootLower = root.toLowerCase()
+    // 工作空间是仓库的子目录：把工作空间相对路径补上仓库子目录前缀
+    if (wsLower.startsWith(rootLower + '/')) {
+      return wsPath.slice(root.length + 1) + '/' + rel
+    }
+    // 仓库是工作空间的子目录：去掉工作空间中的仓库相对路径前缀
+    if (rootLower.startsWith(wsLower + '/')) {
+      const repoRel = root.slice(wsPath.length + 1) + '/'
+      if (rel.toLowerCase().startsWith(repoRel.toLowerCase())) return rel.slice(repoRel.length)
+    }
   }
-  return prefix + filePath.replace(/\\/g, '/')
+  return rel
 }
 
 async function ensureRepoRoot(): Promise<string> {
@@ -124,6 +168,89 @@ async function ensureRepoRoot(): Promise<string> {
   const state = git.ensure(id)
   if (!state.status) await git.refresh(id, true)
   return state.status?.isRepo ? state.status.repoRoot ?? '' : ''
+}
+
+function workspacePathForRepoPath(repoPath: string): string | null {
+  const status = git.byWorkspace[wsId.value]?.status
+  const root = normalizePath(status?.repoRoot ?? '')
+  const wsPath = normalizePath(workspaces.workspaces.find((w) => w.id === wsId.value)?.path ?? '')
+  if (!root || !wsPath) return null
+  const rel = repoPath.replace(/\\/g, '/')
+  const wsLower = wsPath.toLowerCase()
+  const rootLower = root.toLowerCase()
+  if (wsLower === rootLower) return rel
+  if (wsLower.startsWith(rootLower + '/')) {
+    const prefix = wsPath.slice(root.length + 1) + '/'
+    if (rel.toLowerCase().startsWith(prefix.toLowerCase())) return rel.slice(prefix.length)
+    return null
+  }
+  if (rootLower.startsWith(wsLower + '/')) {
+    const prefix = root.slice(wsPath.length + 1)
+    return `${prefix}/${rel}`
+  }
+  return rel
+}
+
+const diffWorkspaceRel = computed(() => {
+  const ctx = activeDiff.value?.gitContext
+  if (!ctx) return null
+  return workspacePathForRepoPath(ctx.path)
+})
+
+const canOpenDiffFile = computed(() => !!diffWorkspaceRel.value)
+
+const activeDiffFileChange = computed(() => {
+  const ctx = activeDiff.value?.gitContext
+  if (!ctx) return null
+  const status = git.byWorkspace[wsId.value]?.status
+  if (!status?.isRepo) return null
+  const target = normalizePath(ctx.path).toLowerCase()
+  return status.files.find((f) => normalizePath(f.path).toLowerCase() === target) ?? null
+})
+
+const canCompareWithWorktree = computed(() => {
+  const ctx = activeWorktreeContext.value
+  return !!ctx && !!ctx.staged && !!activeDiffFileChange.value?.unstaged
+})
+
+async function openDiffFile() {
+  const rel = diffWorkspaceRel.value
+  if (!rel) {
+    ElMessage.warning('文件不在当前工作空间目录内，无法打开')
+    return
+  }
+  layout.editorVisible = true
+  await files.openFile(wsId.value, rel)
+}
+
+async function toggleDiffFileStage() {
+  const diff = activeDiff.value
+  const ctx = activeWorktreeContext.value
+  if (!diff || !ctx) return
+  const result = ctx.staged
+    ? await git.unstage(wsId.value, [ctx.path])
+    : await git.stage(wsId.value, [ctx.path])
+  if (!result.ok) {
+    ElMessage.error(result.message || '操作失败')
+    return
+  }
+  // 未跟踪文件暂存后不再是未跟踪状态，否则重新加载差异时仍按整文件新增展示
+  if (!ctx.staged && ctx.untracked) {
+    if (diff.gitContext) diff.gitContext.untracked = false
+    const entry = diff.multi?.files.find((file) => file.path === ctx.path)
+    if (entry) entry.untracked = false
+  }
+  try {
+    await git.reloadDiffTab(wsId.value, diff)
+  } catch (error) {
+    diff.error = error instanceof Error ? error.message : String(error)
+  }
+}
+
+function compareDiffWithWorktree() {
+  const change = activeDiffFileChange.value
+  if (!change) return
+  void git.openWorktreeDiff(wsId.value, change, false)
 }
 
 function editorIsText(file: OpenFile): boolean {
@@ -141,7 +268,7 @@ function mediaUrl(file: OpenFile): string {
 async function refreshFileDecorations() {
   const seq = ++decorationSeq
   const file = activeFile.value
-  if (!file || file.origin === 'skill' || !editorIsText(file)) {
+  if (!layout.gitQuickDiff || !file || file.origin === 'skill' || !editorIsText(file)) {
     fileHunks.value = []
     fileAllAdded.value = false
     return
@@ -191,9 +318,10 @@ async function fetchBlame() {
   const seq = ++blameSeq
   const file = activeFile.value
   const line = cursorLine.value
-  if (!file || file.origin === 'skill' || line < 1 || !editorIsText(file)) {
+  if (!layout.gitBlame || !file || file.origin === 'skill' || line < 1 || !editorIsText(file)) {
     blameText.value = ''
     blameLine.value = 0
+    blameSha = ''
     return
   }
   const repoRoot = await ensureRepoRoot()
@@ -201,6 +329,7 @@ async function fetchBlame() {
   if (!repoRoot) {
     blameText.value = ''
     blameLine.value = 0
+    blameSha = ''
     return
   }
   const relPath = repoRelativePath(repoRoot, file.path)
@@ -209,11 +338,18 @@ async function fetchBlame() {
   if (!blame.sha) {
     blameText.value = ''
     blameLine.value = 0
+    blameSha = ''
     return
   }
   const when = blame.date ? formatRelativeTime(blame.date) : ''
   blameText.value = `${blame.author}${when ? ', ' + when : ''} · ${blame.sha.slice(0, 7)} · ${blame.summary}`
   blameLine.value = line
+  blameSha = blame.sha
+}
+
+function openBlameCommit() {
+  if (!blameSha) return
+  void git.revealCommit(wsId.value, blameSha)
 }
 
 function scheduleBlame() {
@@ -249,9 +385,25 @@ watch(
   () => {
     blameText.value = ''
     blameLine.value = 0
+    blameSha = ''
     cursorLine.value = 1
     fileHunks.value = []
     fileAllAdded.value = false
+  },
+)
+
+watch(
+  () => [blameText.value, blameLine.value],
+  () => {
+    layout.setStatusBlame(blameText.value)
+  },
+)
+
+watch(
+  () => [layout.gitQuickDiff, layout.gitBlame],
+  () => {
+    scheduleDecorations()
+    scheduleBlame()
   },
 )
 
@@ -426,6 +578,18 @@ function onContentChange(file: OpenFile, value: string) {
   files.setContent(wsId.value, file.id, value)
 }
 
+async function openChangesForActiveFile() {
+  const file = activeFile.value
+  if (!file || file.origin === 'skill') return
+  const repoRoot = await ensureRepoRoot()
+  if (!repoRoot) {
+    ElMessage.warning('当前工作空间不是 Git 仓库')
+    return
+  }
+  const relPath = repoRelativePath(repoRoot, file.path)
+  await git.openHeadDiff(wsId.value, relPath, file.name)
+}
+
 async function save() {
   const file = activeFile.value
   if (!file || file.loading || file.readOnly) return
@@ -513,6 +677,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown, true)
   if (decorationTimer) window.clearTimeout(decorationTimer)
   if (blameTimer) window.clearTimeout(blameTimer)
+  layout.setStatusBlame('')
 })
 </script>
 
@@ -600,21 +765,64 @@ onBeforeUnmount(() => {
             {{ lineActionLabel(action) }}
           </button>
         </template>
+        <template v-if="activeWorktreeContext">
+          <button
+            class="tool-btn"
+            :title="activeWorktreeContext.staged ? '取消暂存此文件' : '暂存此文件'"
+            @click="toggleDiffFileStage"
+          >
+            {{ activeWorktreeContext.staged ? '取消暂存' : '暂存文件' }}
+          </button>
+          <button
+            v-if="canCompareWithWorktree"
+            class="tool-btn"
+            title="比较暂存区与工作区中的此文件"
+            @click="compareDiffWithWorktree"
+          >
+            与工作区比较
+          </button>
+        </template>
+        <button v-if="canOpenDiffFile" class="tool-btn" title="打开此文件" @click="openDiffFile">
+          打开文件
+        </button>
         <button class="tool-btn" title="切换内联 / 并排视图" @click="toggleDiffSideBySide(activeDiff)">
           {{ activeDiff.sideBySide ? '切换为内联视图' : '切换为并排视图' }}
         </button>
       </div>
-      <div class="editor-body">
-        <div v-if="activeDiff.loading" class="state-hint">正在加载差异…</div>
-        <div v-else-if="activeDiff.error" class="state-hint error">{{ activeDiff.error }}</div>
-        <div v-else-if="activeDiff.isBinary" class="state-hint">二进制文件，无法显示文本差异</div>
-        <DiffView
-          v-else
-          :original="activeDiff.original"
-          :modified="activeDiff.modified"
-          :language="activeDiff.language"
-          :side-by-side="activeDiff.sideBySide"
-          :hunks="activeDiff.hunks"
+      <div v-if="activeDiff.multi" class="multi-diff-wrap">
+        <aside class="multi-diff-files">
+          <button
+            v-for="entry in activeDiff.multi.files"
+            :key="entry.path"
+            class="multi-file-row"
+            :class="{ active: entry.path === activeDiff.multiActivePath }"
+            :title="entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path"
+            @click="selectMultiFile(activeDiff, entry)"
+          >
+            <span class="status-letter" :class="statusLetterClass(multiFileLetter(entry))">
+              {{ multiFileLetter(entry) }}
+            </span>
+            <span class="multi-file-name ellipsis">
+              <span class="file-base">{{ splitGitPath(entry.path).name }}</span>
+              <span v-if="splitGitPath(entry.path).dir" class="file-dir">
+                {{ splitGitPath(entry.path).dir }}
+              </span>
+            </span>
+            <span v-if="multiFileStats(entry)" class="file-stats">{{ multiFileStats(entry) }}</span>
+          </button>
+        </aside>
+        <div class="editor-body">
+          <DiffPane
+            :diff="activeDiff"
+            :hunk-actions="hunkActions"
+            @hunk-action="onHunkAction"
+            @line-selection="onLineSelection"
+          />
+        </div>
+      </div>
+      <div v-else class="editor-body">
+        <DiffPane
+          :diff="activeDiff"
           :hunk-actions="hunkActions"
           @hunk-action="onHunkAction"
           @line-selection="onLineSelection"
@@ -646,6 +854,32 @@ onBeforeUnmount(() => {
           @click="togglePreview(activeFile)"
         >
           {{ activeFile.previewMode ? '源码' : '预览' }}
+        </button>
+        <button
+          v-if="activeFile.origin !== 'skill' && (activeFile.mode === 'code' || (activeFile.mode === 'markdown' && !activeFile.previewMode))"
+          class="tool-btn"
+          title="与 HEAD 比较查看 Git 更改"
+          @click="openChangesForActiveFile"
+        >
+          查看更改
+        </button>
+        <button
+          v-if="activeFile.origin !== 'skill' && (activeFile.mode === 'code' || (activeFile.mode === 'markdown' && !activeFile.previewMode))"
+          class="icon-btn"
+          :class="{ active: layout.gitQuickDiff }"
+          :title="layout.gitQuickDiff ? '隐藏 Git 更改标记' : '显示 Git 更改标记'"
+          @click="layout.toggleGitQuickDiff()"
+        >
+          <i class="codicon codicon-diff"></i>
+        </button>
+        <button
+          v-if="activeFile.origin !== 'skill' && (activeFile.mode === 'code' || (activeFile.mode === 'markdown' && !activeFile.previewMode))"
+          class="icon-btn"
+          :class="{ active: layout.gitBlame }"
+          :title="layout.gitBlame ? '隐藏行尾 Blame 信息' : '显示行尾 Blame 信息'"
+          @click="layout.toggleGitBlame()"
+        >
+          <i class="codicon codicon-account"></i>
         </button>
         <button
           v-if="!activeFile.readOnly"
@@ -705,6 +939,9 @@ onBeforeUnmount(() => {
             :all-added="fileAllAdded"
             :blame-text="blameText"
             :blame-line="blameLine"
+            :show-git-decorations="layout.gitQuickDiff"
+            :show-blame="layout.gitBlame"
+            @blame-click="openBlameCommit"
             @update:model-value="(value: string) => onContentChange(activeFile!, value)"
             @cursor-line="onCursorLine"
           />
@@ -936,6 +1173,139 @@ onBeforeUnmount(() => {
   min-width: 0;
   position: relative;
   overflow: hidden;
+}
+.multi-diff-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.multi-diff-files {
+  width: 220px;
+  flex-shrink: 0;
+  overflow: auto;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-panel-2);
+  padding: 4px 0;
+}
+.multi-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.multi-file-row:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.multi-file-row.active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.multi-file-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.status-letter {
+  width: 12px;
+  flex-shrink: 0;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+.s-yellow {
+  color: var(--yellow);
+}
+.s-green {
+  color: var(--green);
+}
+.s-red {
+  color: var(--red);
+}
+.s-cyan {
+  color: var(--cyan);
+}
+.s-gray {
+  color: var(--text-muted);
+}
+.file-base {
+  color: var(--text);
+}
+.file-dir {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.file-stats {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.image-diff {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  height: 100%;
+  padding: 12px;
+  overflow: auto;
+  background: var(--bg-editor);
+}
+.image-diff-pane {
+  flex: 1 1 260px;
+  min-width: 0;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-panel-2);
+}
+.image-diff-head {
+  height: 26px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.image-diff-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--bg-hover) 55%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--bg-hover) 55%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--bg-hover) 55%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--bg-hover) 55%, transparent) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.image-diff-body img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.image-diff-empty {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 .state-hint {
   height: 100%;

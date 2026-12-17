@@ -55,4 +55,29 @@ public class GitLogParserTests
         Assert.False(branches[1].Current);
         Assert.Equal("feature/x", branches[1].Name);
     }
+
+    [Fact]
+    public void Parse_Branches_TrackAheadBehindAndGone()
+    {
+        string raw = "main\0*\0aaa\0init\0\0origin/main\0ahead 2, behind 1\ndev\0 \0bbb\0dev\0\0origin/dev\0gone\n";
+        var branches = GitLogParser.ParseBranches(raw);
+        Assert.Equal(2, branches.Count);
+        Assert.Equal(2, branches[0].Ahead);
+        Assert.Equal(1, branches[0].Behind);
+        Assert.False(branches[0].UpstreamGone);
+        Assert.True(branches[1].UpstreamGone);
+        Assert.Equal(0, branches[1].Ahead);
+    }
+
+    [Fact]
+    public void Parse_NumStat_NormalBinaryAndRename()
+    {
+        string raw = "3\t1\tsrc/a.cs\0-\t-\tbin.dat\0 2\t0\t\0old name.txt\0new name.txt\0";
+        // 注意：真实输出中重命名前的路径为空字段，这里用取消前导空格后的格式
+        raw = "3\t1\tsrc/a.cs\0-\t-\tbin.dat\02\t0\t\0old name.txt\0new name.txt\0";
+        var stats = GitLogParser.ParseNumStat(raw);
+        Assert.Equal((3, 1), stats["src/a.cs"]);
+        Assert.Equal(((int?)null, (int?)null), stats["bin.dat"]);
+        Assert.Equal((2, 0), stats["new name.txt"]);
+    }
 }
