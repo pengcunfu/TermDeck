@@ -31,13 +31,13 @@ public sealed class TerminalManager : IDisposable
     public List<TerminalSessionInfo> List()
     {
         lock (_gate)
-            return _sessions.Values.Select(e => Clone(e.Info)).ToList();
+            return _sessions.Values.Select(e => CloneWithState(e)).ToList();
     }
 
     public TerminalSessionInfo? GetInfo(string sessionId)
     {
         lock (_gate)
-            return _sessions.TryGetValue(sessionId, out Entry? entry) ? Clone(entry.Info) : null;
+            return _sessions.TryGetValue(sessionId, out Entry? entry) ? CloneWithState(entry) : null;
     }
 
     public TerminalSessionInfo Create(
@@ -238,6 +238,13 @@ public sealed class TerminalManager : IDisposable
         return first.Length > 24 ? first[..24] : first;
     }
 
+    private static TerminalSessionInfo CloneWithState(Entry entry)
+    {
+        TerminalSessionInfo info = Clone(entry.Info);
+        info.Busy = !info.Exited && entry.Session.HasActiveProcess();
+        return info;
+    }
+
     private static TerminalSessionInfo Clone(TerminalSessionInfo info) => new()
     {
         SessionId = info.SessionId,
@@ -250,6 +257,7 @@ public sealed class TerminalManager : IDisposable
         ProcessId = info.ProcessId,
         Exited = info.Exited,
         ExitCode = info.ExitCode,
+        Busy = info.Busy,
         CreatedAt = info.CreatedAt,
     };
 }

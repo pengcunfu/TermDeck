@@ -53,6 +53,8 @@ export function applyTreeMove(
   return flat.map((w, index) => ({ ...w, order: index }))
 }
 
+let pathStatusRefreshPromise: Promise<void> | null = null
+
 export const useWorkspacesStore = defineStore('workspaces', {
   state: () => ({
     workspaces: [] as Workspace[],
@@ -60,6 +62,8 @@ export const useWorkspacesStore = defineStore('workspaces', {
     shells: [] as ShellInfo[],
     loaded: false,
     addingFromFolder: false,
+    /** 各工作空间目录当前是否存在：workspaceId -> exists。 */
+    pathExists: {} as Record<string, boolean>,
   }),
   getters: {
     active(state): Workspace | undefined {
@@ -78,11 +82,31 @@ export const useWorkspacesStore = defineStore('workspaces', {
       if (!this.workspaces.some((w) => w.id === this.activeId)) {
         this.activeId = this.workspaces[0]?.id ?? ''
       }
+      await this.refreshPathStatus()
     },
     async reload() {
       const res = await rpc.invoke('workspace.list')
       this.workspaces = res.workspaces
       this.shells = res.shells
+      await this.refreshPathStatus()
+    },
+    /** 刷新各工作空间目录是否存在，用于侧栏红点提示与启动前的路径检查。 */
+    refreshPathStatus() {
+      if (pathStatusRefreshPromise) return pathStatusRefreshPromise
+      const task = (async () => {
+        try {
+          const res = await rpc.invoke('workspace.pathStatus')
+          const next: Record<string, boolean> = {}
+          for (const [id, exists] of Object.entries(res.paths ?? {})) next[id] = !!exists
+          this.pathExists = next
+        } catch {
+          // 短暂 RPC 失败时保留上次结果
+        } finally {
+          pathStatusRefreshPromise = null
+        }
+      })()
+      pathStatusRefreshPromise = task
+      return task
     },
     async addFromFolder(parentId?: string | null): Promise<Workspace | null> {
       // 对话框打开期间忽略重复点击，避免关掉一个又弹出下一个
@@ -97,6 +121,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
           parentId: parentId ?? null,
         })
         await this.reload()
+        this.pathExists[ws.id] = true
         return ws
       } finally {
         this.addingFromFolder = false
@@ -109,6 +134,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
       const updated = await rpc.invoke('workspace.update', { id, ...patch })
       const index = this.workspaces.findIndex((w) => w.id === id)
       if (index >= 0) this.workspaces[index] = updated
+      if (patch.path) this.pathExists[id] = true
       return updated
     },
     async move(id: string, parentId: string | null, beforeId?: string | null) {
@@ -120,6 +146,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
       const res = await rpc.invoke('workspace.remove', { id })
       await this.reload()
       const removedIds = res.removedIds?.length ? res.removedIds : [id]
+      for (const removedId of removedIds) delete this.pathExists[removedId]
       if (removedIds.includes(this.activeId)) {
         this.activeId = this.workspaces[0]?.id ?? ''
       }

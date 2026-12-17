@@ -21,6 +21,7 @@ import Splitter from '@/components/layout/Splitter.vue'
 import TerminalWorkspace from '@/components/terminal/TerminalWorkspace.vue'
 import EditorPanel from '@/components/files/EditorPanel.vue'
 import SettingsDialog from '@/components/settings/SettingsDialog.vue'
+import RunningTerminalsDialog from '@/components/terminal/RunningTerminalsDialog.vue'
 
 const app = useAppStore()
 const workspaces = useWorkspacesStore()
@@ -31,6 +32,7 @@ const git = useGitStore()
 
 const ready = ref(false)
 const settingsOpen = ref(false)
+const runningTerminalsOpen = ref(false)
 
 const activeWsId = computed(() => workspaces.activeId)
 const showSidebar = computed(() => !layout.sidebarCollapsed && !!activeWsId.value)
@@ -44,7 +46,7 @@ async function activateWorkspace(id: string) {
   if (!workspaces.workspaces.some((w) => w.id === id)) return
   terminals.mountWorkspace(id)
   const tstate = terminals.ensure(id)
-  if (tstate.tabs.length === 0) {
+  if (tstate.tabs.length === 0 && !tstate.started) {
     const ws = workspaces.workspaces.find((w) => w.id === id)
     terminals.createTab(id, {
       shellId: ws?.shellId,
@@ -134,6 +136,8 @@ function onGlobalKeyDown(event: KeyboardEvent) {
 let saveWatcherReady = false
 let disposeWindowResize: (() => void) | null = null
 let closePromptOpen = false
+let runningTasksTimer: number | undefined
+let pathStatusTimer: number | undefined
 
 async function onCloseRequested(payload: { runningCount: number }) {
   if (closePromptOpen) return
@@ -158,27 +162,51 @@ async function onCloseRequested(payload: { runningCount: number }) {
 
 function onWindowFocus() {
   if (workspaces.activeId) terminals.acknowledgeVisible(workspaces.activeId)
+  void workspaces.refreshPathStatus()
 }
 
-/** 点击系统通知后跳转到对应的终端窗格（切换工作空间与标签，并聚焦该窗格）。 */
+/** 跳转到指定终端窗格（切换工作空间与标签，并聚焦该窗格）。 */
+async function jumpToPane(wsId: string, tabId: string, paneId: string) {
+  if (!workspaces.workspaces.some((w) => w.id === wsId)) return
+  if (workspaces.activeId !== wsId) workspaces.setActive(wsId)
+  terminals.setActiveTab(wsId, tabId)
+  terminals.setFocusedPane(wsId, paneId)
+  await activateWorkspace(wsId)
+  terminals.acknowledgePane(paneId)
+  await nextTick()
+  const pane = document.querySelector<HTMLElement>(
+    `.term-pane[data-pane-id="${CSS.escape(paneId)}"]`,
+  )
+  pane?.querySelector<HTMLElement>('.xterm-helper-textarea')?.focus()
+}
+
+/** 点击系统通知后跳转到对应的终端窗格。 */
 async function jumpToSession(sessionId: string) {
   const target = terminals.locateSession(sessionId)
   if (!target) return
-  if (workspaces.activeId !== target.wsId) workspaces.setActive(target.wsId)
-  terminals.setActiveTab(target.wsId, target.tabId)
-  terminals.setFocusedPane(target.wsId, target.paneId)
-  await activateWorkspace(target.wsId)
-  terminals.acknowledgePane(target.paneId)
-  await nextTick()
-  const pane = document.querySelector<HTMLElement>(
-    `.term-pane[data-pane-id="${CSS.escape(target.paneId)}"]`,
-  )
-  pane?.querySelector<HTMLElement>('.xterm-helper-textarea')?.focus()
+  await jumpToPane(target.wsId, target.tabId, target.paneId)
+}
+
+function jumpToRunningTerminal(payload: { wsId: string; tabId: string; paneId: string }) {
+  runningTerminalsOpen.value = false
+  void jumpToPane(payload.wsId, payload.tabId, payload.paneId)
+}
+
+function openRunningTerminals() {
+  runningTerminalsOpen.value = true
+  void terminals.refreshRunningTasks()
 }
 
 onMounted(async () => {
   terminals.bindEvents()
   files.bindEvents()
+  void terminals.refreshRunningTasks()
+  runningTasksTimer = window.setInterval(() => {
+    void terminals.refreshRunningTasks()
+  }, 1200)
+  pathStatusTimer = window.setInterval(() => {
+    void workspaces.refreshPathStatus()
+  }, 5000)
   disposeWindowResize = installWindowResize(() => !app.maximized)
   rpc.on('window.stateChanged', ({ maximized }) => {
     app.maximized = maximized
@@ -255,6 +283,14 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  if (runningTasksTimer !== undefined) {
+    window.clearInterval(runningTasksTimer)
+    runningTasksTimer = undefined
+  }
+  if (pathStatusTimer !== undefined) {
+    window.clearInterval(pathStatusTimer)
+    pathStatusTimer = undefined
+  }
   window.removeEventListener('keydown', onGlobalKeyDown, true)
   window.removeEventListener('focus', onWindowFocus)
   disposeWindowResize?.()
@@ -265,7 +301,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell">
-    <TitleBar @open-settings="settingsOpen = true" />
+    <TitleBar @open-settings="settingsOpen = true" @open-terminals="openRunningTerminals" />
     <div class="app-main">
       <WorkspaceRail />
       <div class="center">
@@ -302,6 +338,7 @@ onBeforeUnmount(() => {
     </div>
     <StatusBar />
     <SettingsDialog v-model="settingsOpen" />
+    <RunningTerminalsDialog v-model="runningTerminalsOpen" @jump="jumpToRunningTerminal" />
   </div>
 </template>
 

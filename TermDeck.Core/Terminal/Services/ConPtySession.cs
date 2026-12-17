@@ -314,6 +314,43 @@ internal sealed class ConPtySession : IDisposable
             return _ring.Snapshot();
     }
 
+    /// <summary>
+    /// 作业对象中除根 shell 之外是否还有存活进程。
+    /// shell 空闲时作业里只有根进程；执行命令时其子进程（及后代）会继承作业成员身份。
+    /// </summary>
+    public bool HasActiveProcess()
+    {
+        if (Exited || Volatile.Read(ref _disposed) != 0)
+            return false;
+        IntPtr job = _hJob;
+        if (job == IntPtr.Zero)
+            return false;
+
+        const int capacity = 64;
+        int size = 8 + IntPtr.Size * capacity;
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (!ConPtyNative.QueryInformationJobObject(
+                    job, ConPtyNative.JobObjectBasicProcessIdList, buffer, (uint)size, out _))
+            {
+                // 列表超过缓冲容量时仍会回填进程总数，可据此判断
+                if (Marshal.GetLastWin32Error() is not (ConPtyNative.ErrorInsufficientBuffer or ConPtyNative.ErrorMoreData))
+                    return false;
+            }
+            int assigned = Marshal.ReadInt32(buffer);
+            return assigned > 1;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
     private void ReadLoop()
     {
         var buffer = new byte[32768];

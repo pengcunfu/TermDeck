@@ -36,6 +36,7 @@ export interface TerminalSessionInfo {
   processId: number
   exited: boolean
   exitCode?: number
+  busy: boolean
   createdAt: string
 }
 
@@ -294,7 +295,8 @@ export interface Api {
   'system.clipboardHasImage': { params?: undefined; result: { hasImage: boolean } }
 
   'workspace.list': { params?: undefined; result: { workspaces: Workspace[]; shells: ShellInfo[] } }
-  'workspace.pickFolder': { params?: undefined; result: { path?: string } }
+  'workspace.pathStatus': { params?: undefined; result: { paths: Record<string, boolean> } }
+  'workspace.pickFolder': { params?: { title?: string }; result: { path?: string } }
   'workspace.add': { params: { path: string; name?: string; parentId?: string | null }; result: Workspace }
   'workspace.update': {
     params: { id: string; name?: string; path?: string; color?: string; icon?: string; shellId?: string; startupCommand?: string }

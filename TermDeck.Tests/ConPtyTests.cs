@@ -38,6 +38,36 @@ public class ConPtyTests
     }
 
     [Fact]
+    public async Task TerminalManager_ReportsBusyWhileCommandRuns()
+    {
+        using var tmp = new TempDir();
+        using var manager = new TerminalManager();
+        var info = manager.Create(tmp.Path, tmp.Path, "cmd", 80, 25);
+
+        // 等待 shell 启动并显示提示符，空闲时不应报告忙
+        await Task.Delay(900);
+        Assert.False(manager.GetInfo(info.SessionId)!.Busy, "空闲终端不应报告忙碌");
+
+        manager.Write(info.SessionId, Encoding.UTF8.GetBytes("ping -n 4 127.0.0.1 >nul\r"));
+
+        bool sawBusy = false;
+        for (int i = 0; i < 20 && !sawBusy; i++)
+        {
+            await Task.Delay(100);
+            sawBusy = manager.GetInfo(info.SessionId)!.Busy;
+        }
+        Assert.True(sawBusy, "执行命令期间应报告忙碌");
+
+        bool becameIdle = false;
+        for (int i = 0; i < 80 && !becameIdle; i++)
+        {
+            await Task.Delay(100);
+            becameIdle = !manager.GetInfo(info.SessionId)!.Busy;
+        }
+        Assert.True(becameIdle, "命令结束后应恢复空闲");
+    }
+
+    [Fact]
     public async Task TerminalManager_CloseKillsProcessTree()
     {
         using var tmp = new TempDir();

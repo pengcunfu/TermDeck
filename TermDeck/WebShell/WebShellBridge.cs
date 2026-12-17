@@ -273,6 +273,14 @@ internal sealed class WebShellBridge : IDisposable
                     shells = ShellCatalog.GetShells(),
                 };
 
+            case "workspace.pathStatus":
+            {
+                var paths = new Dictionary<string, bool>(StringComparer.Ordinal);
+                foreach (Workspace workspace in CoreServices.Workspaces.List())
+                    paths[workspace.Id] = Directory.Exists(workspace.Path);
+                return new { paths };
+            }
+
             case "workspace.pickFolder":
             {
                 // 模态对话框会泵送消息循环，重复请求不能再叠一个对话框
@@ -283,7 +291,7 @@ internal sealed class WebShellBridge : IDisposable
                 {
                     var dialog = new Microsoft.Win32.OpenFolderDialog
                     {
-                        Title = "选择项目文件夹",
+                        Title = GetString(parameters, "title") ?? "选择项目文件夹",
                         Multiselect = false,
                     };
                     bool? ok = dialog.ShowDialog(_window);

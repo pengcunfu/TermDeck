@@ -13,6 +13,9 @@ internal static class ConPtyNative
     public const uint STARTF_USESTDHANDLES = 0x00000100;
     public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
     public const int JobObjectExtendedLimitInformation = 9;
+    public const int JobObjectBasicProcessIdList = 3;
+    public const int ErrorInsufficientBuffer = 122;
+    public const int ErrorMoreData = 234;
     public const uint WAIT_OBJECT_0 = 0;
     public const uint INFINITE = 0xFFFFFFFF;
 
@@ -174,6 +177,10 @@ internal static class ConPtyNative
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool TerminateJobObject(IntPtr hJob, uint uExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool QueryInformationJobObject(
+        IntPtr hJob, int infoClass, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength, out uint lpReturnLength);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool InitializeProcThreadAttributeList(

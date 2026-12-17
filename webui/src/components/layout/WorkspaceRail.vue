@@ -89,6 +89,15 @@ const displayRows = computed<TreeRow[]>(() => {
   const withTree = listMode.value
   const rows: TreeRow[] = []
   const visited = new Set<string>()
+  // 把某节点整棵子树标记为已处理但不生成显示行（用于折叠或环路保护），
+  // 避免被下方孤立节点兜底循环重新补到列表末尾
+  const markVisited = (id: string) => {
+    for (const child of map.get(id) ?? []) {
+      if (visited.has(child.id)) continue
+      visited.add(child.id)
+      markVisited(child.id)
+    }
+  }
   const visit = (parentKey: string, depth: number) => {
     const children = map.get(parentKey) ?? []
     for (const ws of children) {
@@ -97,7 +106,8 @@ const displayRows = computed<TreeRow[]>(() => {
       const hasChildren = (map.get(ws.id)?.length ?? 0) > 0
       const collapsed = withTree && hasChildren && isCollapsed(ws.id)
       rows.push({ ws, depth: withTree ? depth : 0, hasChildren, collapsed })
-      if (!collapsed) visit(ws.id, depth + 1)
+      if (collapsed) markVisited(ws.id)
+      else visit(ws.id, depth + 1)
     }
   }
   visit('', 0)
@@ -327,7 +337,8 @@ function claudeLabel(wsId: string): string {
 
 function wsTitle(ws: Workspace): string {
   const status = claudeLabel(ws.id)
-  return `${ws.name}\n${ws.path}${status ? `\n${status}` : ''}`
+  const missing = workspaces.pathExists[ws.id] === false ? '\n工作目录不存在' : ''
+  return `${ws.name}\n${ws.path}${status ? `\n${status}` : ''}${missing}`
 }function onDragStart(event: DragEvent, ws: Workspace) {
   drag.id = ws.id
   drag.targetId = ''
@@ -788,6 +799,12 @@ onBeforeUnmount(() => {
           <template v-if="terminals.workspaceClaudeState(row.ws.id) === 'attention'">!</template>
           <template v-else-if="terminals.workspaceClaudeState(row.ws.id) === 'done'">✓</template>
         </span>
+        <span
+          v-if="workspaces.pathExists[row.ws.id] === false"
+          class="ws-missing-dot"
+          title="工作目录不存在"
+          aria-label="工作目录不存在"
+        ></span>
       </div>
     </div>
     <div class="rail-actions">
@@ -1151,6 +1168,20 @@ onBeforeUnmount(() => {
 }
 .ws-claude-badge.done {
   background: var(--green);
+}
+.ws-missing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  flex-shrink: 0;
+  pointer-events: none;
+}
+.rail:not(.list) .ws-missing-dot {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  box-shadow: 0 0 0 1.5px var(--bg-activity);
 }
 @keyframes ws-badge-pulse {
   0%,

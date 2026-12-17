@@ -3,13 +3,16 @@ import { computed } from 'vue'
 import { rpc } from '@/bridge/rpc'
 import { useAppStore } from '@/stores/app'
 import { useWorkspacesStore } from '@/stores/workspaces'
+import { useTerminalsStore } from '@/stores/terminals'
 import BrandLogo from '@/components/common/BrandLogo.vue'
 
-const emit = defineEmits<{ 'open-settings': [] }>()
+const emit = defineEmits<{ 'open-settings': []; 'open-terminals': [] }>()
 
 const app = useAppStore()
 const workspaces = useWorkspacesStore()
+const terminals = useTerminalsStore()
 const active = computed(() => workspaces.active)
+const runningCount = computed(() => terminals.runningCount)
 
 function onMouseDown(event: MouseEvent) {
   if (event.button !== 0) return
@@ -46,6 +49,24 @@ function close() {
     </div>
     <div class="spacer"></div>
     <div class="win-buttons">
+      <button
+        class="win-btn running-btn"
+        :title="runningCount > 0 ? `运行中的终端（${runningCount} 个任务）` : '运行中的终端'"
+        @click="emit('open-terminals')"
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16">
+          <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" />
+          <path
+            d="M4.5 6l2.2 2-2.2 2M8.5 10h3"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span v-if="runningCount > 0" class="running-badge">{{ runningCount > 99 ? '99+' : runningCount }}</span>
+      </button>
       <button class="win-btn settings-btn" title="系统设置 (Ctrl+,)" @click="emit('open-settings')">
         <svg width="14" height="14" viewBox="0 0 16 16">
           <circle cx="8" cy="8" r="2.1" fill="none" stroke="currentColor" stroke-width="1.3" />
@@ -147,8 +168,26 @@ function close() {
   background: rgba(128, 128, 128, 0.25);
   color: var(--titlebar-text);
 }
-.win-btn.settings-btn {
+.win-btn.settings-btn,
+.win-btn.running-btn {
   width: 36px;
+  position: relative;
+}
+.running-badge {
+  position: absolute;
+  top: 5px;
+  right: 3px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
 }
 .win-btn.close:hover {
   background: #c42b1c;

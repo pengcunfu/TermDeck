@@ -6,8 +6,10 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
 import { rpc } from '@/bridge/rpc'
-import { registerTerminalWriter, useTerminalsStore, type PaneLeaf } from '@/stores/terminals'
+import { useTerminalsStore, registerTerminalWriter, type PaneLeaf } from '@/stores/terminals'
 import { useWorkspacesStore } from '@/stores/workspaces'
+import { useFilesStore } from '@/stores/files'
+import { useGitStore } from '@/stores/git'
 import { useAppStore } from '@/stores/app'
 import { utf8ToBase64 } from '@/utils/base64'
 import { useLayoutStore } from '@/stores/layout'
@@ -24,6 +26,8 @@ const emit = defineEmits<{
 
 const terminals = useTerminalsStore()
 const workspaces = useWorkspacesStore()
+const files = useFilesStore()
+const git = useGitStore()
 const app = useAppStore()
 const layout = useLayoutStore()
 const host = ref<HTMLDivElement>()
@@ -253,10 +257,41 @@ async function spawn() {
     scheduleFit(true)
   } catch (error) {
     terminals.setPaneError(props.leaf.id, error instanceof Error ? error.message : String(error))
+    // 目录被删除等情况下同步侧栏的路径红点提示
+    void workspaces.refreshPathStatus()
   }
 }
 
-function restart() {
+async function restart() {
+  const ws = workspaces.workspaces.find((w) => w.id === props.workspaceId)
+  if (ws) {
+    await workspaces.refreshPathStatus()
+    if (workspaces.pathExists[ws.id] === false) {
+      let picked: { path?: string }
+      try {
+        picked = await rpc.invoke(
+          'workspace.pickFolder',
+          { title: '工作目录不存在，请重新选择工作目录' },
+          { timeoutMs: 0 },
+        )
+      } catch (error) {
+        ElMessage.error(error instanceof Error ? error.message : String(error))
+        return
+      }
+      if (!picked.path) return
+      try {
+        await workspaces.update(ws.id, { path: picked.path })
+      } catch (error) {
+        ElMessage.error(error instanceof Error ? error.message : String(error))
+        return
+      }
+      // 新路径下的文件树 / 已打开标签 / Git 状态全部按新工作目录重新加载
+      delete files.byWorkspace[ws.id]
+      delete git.byWorkspace[ws.id]
+      files.ensure(ws.id)
+      void git.refresh(ws.id)
+    }
+  }
   terminals.restartPane(props.workspaceId, props.leaf.id)
 }
 
@@ -380,14 +415,15 @@ function insertPath(path: string) {
 }
 
 watch(
-  () => props.leaf.sessionId,
-  (sessionId, oldSessionId) => {
-    if (!sessionId && oldSessionId && props.leaf.status === 'pending') {
-      term?.reset()
-      unregister?.()
-      unregister = null
-      void spawn()
-    }
+  () => props.leaf.status === 'pending' && !props.leaf.sessionId,
+  (pending) => {
+    if (!pending) return
+    // 无论是从退出态还是启动失败态重新启动，都需要重新拉起会话；
+    // 启动失败时 sessionId 一直是 undefined，只监听 sessionId 不会触发
+    term?.reset()
+    unregister?.()
+    unregister = null
+    void spawn()
   },
 )
 
@@ -487,15 +523,15 @@ onBeforeUnmount(() => {
       <div ref="host" class="term-host"></div>
       <div v-if="dragOver" class="drop-hint">释放以插入文件路径</div>
       <div v-if="showPending" class="term-pending">正在启动终端…</div>
-      <div v-if="showExited" class="term-overlay">
+      <div v-if="showExited" class="term-overlay" @mousedown.stop>
         <template v-if="leaf.status === 'error'">
           <span class="overlay-text error">启动失败：{{ leaf.error }}</span>
         </template>
         <template v-else>
           <span class="overlay-text">进程已退出（代码 {{ leaf.exitCode ?? 0 }}）</span>
         </template>
-        <button class="overlay-btn primary" @click.stop="restart">重新启动</button>
-        <button class="overlay-btn" @click.stop="terminals.closePane(workspaceId, leaf.id)">关闭窗格</button>
+        <button type="button" class="overlay-btn primary" @click.stop="restart">重新启动</button>
+        <button type="button" class="overlay-btn" @click.stop="terminals.closePane(workspaceId, leaf.id)">关闭窗格</button>
       </div>
     </div>
     <ContextMenu
@@ -690,6 +726,7 @@ html[data-theme='light'] .pane-actions {
   left: 50%;
   bottom: 18px;
   transform: translateX(-50%);
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -704,12 +741,18 @@ html[data-theme='light'] .pane-actions {
 .overlay-text {
   color: var(--text-dim);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .overlay-text.error {
   color: var(--red-text);
   white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 .overlay-btn {
+  flex-shrink: 0;
   border: 1px solid var(--border-strong);
   background: transparent;
   color: var(--text);

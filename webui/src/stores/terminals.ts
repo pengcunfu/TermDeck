@@ -49,6 +49,8 @@ export interface TerminalTab {
 export interface WorkspaceTerminals {
   tabs: TerminalTab[]
   activeTabId: string
+  /** 是否已初始化过终端：用户主动关闭所有窗格后仍保持 true，避免再次自动启动。 */
+  started: boolean
 }
 
 export interface SerializedLeaf {
@@ -82,6 +84,7 @@ export interface SerializedWorkspaceTerminals {
 // 输出分发：TerminalPane 挂载后注册 writer，未注册前的数据先缓存
 const writers = new Map<string, (bytes: Uint8Array) => void>()
 const pendingData = new Map<string, Uint8Array[]>()
+let runningRefreshInFlight = false
 
 export function registerTerminalWriter(sessionId: string, writer: (bytes: Uint8Array) => void): () => void {
   writers.set(sessionId, writer)
@@ -219,6 +222,8 @@ export const useTerminalsStore = defineStore('terminals', {
     byWorkspace: {} as Record<string, WorkspaceTerminals>,
     mounted: [] as string[],
     focusedPane: {} as Record<string, string>,
+    /** 正在执行命令/任务的终端会话：sessionId -> busy（由后端作业对象子进程探测）。 */
+    busySessions: {} as Record<string, boolean>,
     eventsBound: false,
   }),
   getters: {
@@ -234,8 +239,38 @@ export const useTerminalsStore = defineStore('terminals', {
       }
       return result
     },
+    /** 所有工作空间中有任务正在运行的终端窗格数量。 */
+    runningCount: (state) => {
+      let count = 0
+      for (const ws of Object.values(state.byWorkspace)) {
+        for (const tab of ws.tabs) {
+          walkLeaves(tab.root, (leaf) => {
+            if (leaf.status === 'running' && leaf.sessionId && state.busySessions[leaf.sessionId]) count++
+          })
+        }
+      }
+      return count
+    },
   },
   actions: {
+    /** 拉取后端终端会话状态，更新“有任务运行中”标记。 */
+    async refreshRunningTasks() {
+      if (runningRefreshInFlight) return
+      runningRefreshInFlight = true
+      try {
+        const res = await rpc.invoke('terminal.list')
+        const next: Record<string, boolean> = {}
+        for (const session of res.sessions) {
+          if (!session.exited && session.busy) next[session.sessionId] = true
+        }
+        this.busySessions = next
+      } catch {
+        // 短暂 RPC 失败时保留上次结果
+      } finally {
+        runningRefreshInFlight = false
+      }
+    },
+
     bindEvents() {
       if (this.eventsBound) return
       this.eventsBound = true
@@ -357,7 +392,7 @@ export const useTerminalsStore = defineStore('terminals', {
 
     ensure(wsId: string): WorkspaceTerminals {
       if (!this.byWorkspace[wsId]) {
-        this.byWorkspace[wsId] = { tabs: [], activeTabId: '' }
+        this.byWorkspace[wsId] = { tabs: [], activeTabId: '', started: false }
       }
       return this.byWorkspace[wsId]
     },
@@ -381,6 +416,7 @@ export const useTerminalsStore = defineStore('terminals', {
 
     createTab(wsId: string, opts?: { shellId?: string; command?: string; title?: string }): string {
       const state = this.ensure(wsId)
+      state.started = true
       const leaf = makeLeaf(opts)
       const title = opts?.title || (opts?.command ? opts.command.split(/\s+/)[0] : '终端')
       const tab: TerminalTab = { id: newId(), title, root: leaf }
@@ -666,7 +702,8 @@ export const useTerminalsStore = defineStore('terminals', {
 
     serializeWorkspace(wsId: string): SerializedWorkspaceTerminals | undefined {
       const state = this.byWorkspace[wsId]
-      if (!state || state.tabs.length === 0) return undefined
+      if (!state || !state.started) return undefined
+      // 已初始化但标签为空也要保存：表示用户已关闭该工作空间的窗格，下次启动不再自动打开
       return {
         tabs: state.tabs.map((t) => ({ id: t.id, title: t.title, root: serializeNode(t.root) })),
         activeTabId: state.activeTabId,
@@ -674,7 +711,7 @@ export const useTerminalsStore = defineStore('terminals', {
     },
 
     restoreWorkspace(wsId: string, data: SerializedWorkspaceTerminals | undefined) {
-      if (!data || !Array.isArray(data.tabs) || data.tabs.length === 0) return
+      if (!data || !Array.isArray(data.tabs)) return
       const tabs: TerminalTab[] = []
       for (const tab of data.tabs) {
         try {
@@ -683,10 +720,10 @@ export const useTerminalsStore = defineStore('terminals', {
           // 损坏的标签忽略
         }
       }
-      if (tabs.length === 0) return
       this.byWorkspace[wsId] = {
         tabs,
-        activeTabId: tabs.some((t) => t.id === data.activeTabId) ? data.activeTabId : tabs[0].id,
+        activeTabId: tabs.some((t) => t.id === data.activeTabId) ? data.activeTabId : (tabs[0]?.id ?? ''),
+        started: true,
       }
     },
   },

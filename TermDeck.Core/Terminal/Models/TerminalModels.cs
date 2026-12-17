@@ -12,6 +12,8 @@ public sealed class TerminalSessionInfo
     public int ProcessId { get; set; }
     public bool Exited { get; set; }
     public int? ExitCode { get; set; }
+    /// <summary>是否仍有子进程在运行（即 shell 内正在执行命令或任务）。</summary>
+    public bool Busy { get; set; }
     public string CreatedAt { get; set; } = "";
 }
 
