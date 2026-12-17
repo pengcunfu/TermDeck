@@ -64,7 +64,7 @@ class MockTransport implements Transport {
       case 'app.ready':
       case 'app.info':
         return {
-          name: '燧岚终端台（浏览器预览）',
+          name: '燧岚工作台（浏览器预览）',
           version: '0.1.0',
           dataDir: '(mock)',
           shells: [

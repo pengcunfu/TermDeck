@@ -96,7 +96,7 @@ function close() {
         <div class="section-title">关于</div>
         <div class="about-row">
           <span class="about-label">应用</span>
-          <span class="about-value">{{ app.info?.name || '燧岚终端台' }}</span>
+          <span class="about-value">{{ app.info?.name || '燧岚工作台' }}</span>
         </div>
         <div class="about-row">
           <span class="about-label">版本</span>

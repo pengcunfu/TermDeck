@@ -279,7 +279,7 @@ onBeforeUnmount(() => {
         </template>
         <div v-else class="welcome">
           <BrandLogo :size="56" class="welcome-logo" />
-          <div class="welcome-title">燧岚终端台</div>
+          <div class="welcome-title">燧岚工作台</div>
           <div class="welcome-sub">多工作空间 · ConPTY 终端 · 文件预览编辑 · Git 集成</div>
           <button class="welcome-btn" @click="addWorkspace">添加项目文件夹</button>
           <div class="welcome-tip">每个工作空间对应一个项目目录，可同时运行多个终端与 Claude Code</div>

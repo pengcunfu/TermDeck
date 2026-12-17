@@ -4,7 +4,7 @@
 
 ## 项目
 
-**TermDeck**（显示名「燧岚终端台」）：Windows 多终端 / 多工作空间管理工具。.NET 10 + WPF 薄宿主 + Vue 3 单页界面，主窗口由一个 WebView2 承载 SPA；进程内 WebMessage JSON-RPC 调用服务层，无本地 HTTP。解决方案是 `TermDeck.slnx`。
+**TermDeck**（显示名「燧岚工作台」）：Windows 多终端 / 多工作空间管理工具。.NET 10 + WPF 薄宿主 + Vue 3 单页界面，主窗口由一个 WebView2 承载 SPA；进程内 WebMessage JSON-RPC 调用服务层，无本地 HTTP。解决方案是 `TermDeck.slnx`。
 
 - `TermDeck/`：WPF 薄宿主（无边框窗口、WebView2 初始化、bridge、files.local 媒体服务）。程序集 / 进程 / 产物名是 `TermDeck`
 - `TermDeck.Core/`：服务层，可单测。模块按目录组织：`Workspaces`（工作空间）、`Terminal`（ConPTY：`Native/ConPtyNative` + `Services/ConPtySession` + `TerminalManager` + `ShellCatalog`）、`Files`（文件树 / 读写 / 监听 / 类型检测 / 编码 / Markdown）、`Git`（`GitCli` + 解析器 + `GitService`）、`Session`（前端 JSON 会话存取）、`Services/CoreServices`（静态服务定位器）

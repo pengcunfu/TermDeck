@@ -37,7 +37,7 @@ function close() {
   <header class="titlebar" @mousedown="onMouseDown" @dblclick="onDoubleClick">
     <div class="brand">
       <BrandLogo :size="20" />
-      <span class="app-name">燧岚终端台</span>
+      <span class="app-name">燧岚工作台</span>
     </div>
     <div v-if="active" class="title-info">
       <span class="dot" :style="{ background: active.color || 'var(--accent)' }"></span>

@@ -111,7 +111,7 @@ internal sealed class SystemNotifier : IDisposable
         var data = CreateData(NIF_MESSAGE | NIF_ICON | NIF_TIP);
         data.uCallbackMessage = WM_TRAYICON;
         data.hIcon = _icon;
-        data.szTip = "燧岚终端台";
+        data.szTip = "燧岚工作台";
 
         // 资源管理器重启后图标会丢失，先尝试更新，失败再重新添加
         if (Shell_NotifyIcon(NIM_MODIFY, ref data))

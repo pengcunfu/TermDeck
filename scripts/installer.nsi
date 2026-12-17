@@ -36,7 +36,7 @@ ManifestSupportedOS Win10
     !define ICON_FILE "..\TermDeck\Resources\icon.ico"
 !endif
 
-!define PRODUCT_NAME "燧岚终端台"
+!define PRODUCT_NAME "燧岚工作台"
 !define PRODUCT_PUBLISHER "燧岚"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TermDeck"
 
@@ -151,10 +151,16 @@ Section "主程序" SecMain
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     ; 开始菜单同时提供中文名与英文名入口，按任一名称搜索都能命中。
-    CreateDirectory "$SMPROGRAMS\燧岚终端台"
-    CreateShortCut "$SMPROGRAMS\燧岚终端台\燧岚终端台.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
-    CreateShortCut "$SMPROGRAMS\燧岚终端台\TermDeck.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
-    CreateShortCut "$SMPROGRAMS\燧岚终端台\卸载.lnk" "$INSTDIR\Uninstall.exe"
+    ; 清理旧版显示名留下的快捷方式，避免升级后残留。
+    Delete "$DESKTOP\燧岚终端台.lnk"
+    Delete "$SMPROGRAMS\燧岚终端台\燧岚终端台.lnk"
+    Delete "$SMPROGRAMS\燧岚终端台\TermDeck.lnk"
+    Delete "$SMPROGRAMS\燧岚终端台\卸载.lnk"
+    RMDir "$SMPROGRAMS\燧岚终端台"
+    CreateDirectory "$SMPROGRAMS\燧岚工作台"
+    CreateShortCut "$SMPROGRAMS\燧岚工作台\燧岚工作台.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+    CreateShortCut "$SMPROGRAMS\燧岚工作台\TermDeck.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+    CreateShortCut "$SMPROGRAMS\燧岚工作台\卸载.lnk" "$INSTDIR\Uninstall.exe"
 
     WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayName" "${PRODUCT_NAME}"
     WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayVersion" "${APP_VERSION}"
@@ -169,7 +175,7 @@ SectionEnd
 
 Section /o "创建桌面快捷方式" SecDesktop
     SetShellVarContext current
-    CreateShortCut "$DESKTOP\燧岚终端台.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+    CreateShortCut "$DESKTOP\燧岚工作台.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
@@ -190,6 +196,12 @@ Section "Uninstall"
     nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /F /T'
     Pop $0
     Sleep 300
+
+    Delete "$DESKTOP\燧岚工作台.lnk"
+    Delete "$SMPROGRAMS\燧岚工作台\燧岚工作台.lnk"
+    Delete "$SMPROGRAMS\燧岚工作台\TermDeck.lnk"
+    Delete "$SMPROGRAMS\燧岚工作台\卸载.lnk"
+    RMDir "$SMPROGRAMS\燧岚工作台"
 
     Delete "$DESKTOP\燧岚终端台.lnk"
     Delete "$SMPROGRAMS\燧岚终端台\燧岚终端台.lnk"

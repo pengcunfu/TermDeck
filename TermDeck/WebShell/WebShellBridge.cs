@@ -220,7 +220,7 @@ internal sealed class WebShellBridge : IDisposable
             {
                 var info = new
                 {
-                    name = "燧岚终端台",
+                    name = "燧岚工作台",
                     version = typeof(WebShellBridge).Assembly.GetName().Version?.ToString(3) ?? "0.1.0",
                     dataDir = AppPaths.UserDataDirectory,
                     shells = ShellCatalog.GetShells(),

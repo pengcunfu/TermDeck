@@ -1,7 +1,7 @@
 <Window x:Class="TermDeck.Host.WebShell.WebShellWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="燧岚终端台"
+        Title="燧岚工作台"
         Width="1440"
         Height="900"
         MinWidth="1000"

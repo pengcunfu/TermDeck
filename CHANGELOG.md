@@ -1,6 +1,12 @@
 # Changelog
 
-本文件记录 TermDeck（燧岚终端台）的用户可见变更。格式参考 Keep a Changelog；版本号与根目录 `VERSION`、`TermDeck/TermDeck.csproj` 保持一致（`make verify` 校验）。每次程序更新都必须在此记录本次实际变更。
+本文件记录 TermDeck（燧岚工作台）的用户可见变更。格式参考 Keep a Changelog；版本号与根目录 `VERSION`、`TermDeck/TermDeck.csproj` 保持一致（`make verify` 校验）。每次程序更新都必须在此记录本次实际变更。
+
+## [0.2.42] - 2026-12-17
+
+### 变更
+
+- 产品显示名称由「燧岚终端台」更名为「燧岚工作台」，同步更新窗口标题、欢迎页、设置关于页、系统通知、安装程序与文档
 
 ## [0.2.41] - 2026-12-17
 

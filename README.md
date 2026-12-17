@@ -1,4 +1,4 @@
-# TermDeck（燧岚终端台）
+# TermDeck（燧岚工作台）
 
 Windows 上的多终端 / 多工作空间管理工具：把多个项目的 ConPTY 终端、文件浏览与预览编辑、Git 日常操作收进同一个轻量桌面窗口。特别适合同时开多个项目的 Claude Code——应用只管理终端，不干预 Claude 本身。
 
