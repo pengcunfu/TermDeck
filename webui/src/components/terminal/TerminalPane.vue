@@ -47,6 +47,9 @@ let lastCols = 0
 let lastRows = 0
 let disposed = false
 let webglAddon: WebglAddon | null = null
+let webglRetryTimer = 0
+let webglRetryCount = 0
+const MAX_WEBGL_RETRIES = 2
 
 const title = computed(() => {
   if (props.leaf.title) return props.leaf.title
@@ -84,6 +87,8 @@ function initTerminal() {
     cursorBlink: true,
     scrollback: 8000,
     allowProposedApi: true,
+    // 后端使用 ConPTY，告知 xterm 按 ConPTY 语义处理换行与回滚，避免 Windows 下重排错位
+    windowsPty: { backend: 'conpty' },
     // 浅色主题下自动把对比度不足的前景色调深，保证白底可读
     minimumContrastRatio: layout.theme === 'dark' ? 1 : 4.5,
     theme: xtermTheme(layout.theme === 'dark'),
@@ -93,18 +98,7 @@ function initTerminal() {
   term.registerLinkProvider(createTerminalLinkProvider(term, openTarget))
   term.open(host.value)
   setupCompositionFix(term)
-
-  try {
-    webglAddon = new WebglAddon()
-    webglAddon.onContextLoss(() => {
-      webglAddon?.dispose()
-      webglAddon = null
-    })
-    term.loadAddon(webglAddon)
-  } catch {
-    webglAddon = null
-    // WebGL 不可用时 xterm 自动退回 DOM 渲染
-  }
+  loadWebglAddon()
 
   term.onData((data) => {
     if (
@@ -121,20 +115,30 @@ function initTerminal() {
 
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== 'keydown') return true
-    if (event.ctrlKey && event.shiftKey && event.code === 'KeyC') {
-      const selection = term?.getSelection()
-      if (selection) void navigator.clipboard.writeText(selection).catch(() => {})
+    const ctrl = event.ctrlKey && !event.altKey && !event.metaKey
+    const shift = event.shiftKey
+    // Windows 终端惯例：Ctrl+C 在有选区时复制，没有选区时发送 SIGINT；
+    // Ctrl+Shift+C 始终复制，Ctrl+Insert 复制，Shift+Insert 粘贴
+    if (event.code === 'KeyC' && ((ctrl && shift) || (ctrl && !shift && !!term?.hasSelection()))) {
+      event.preventDefault()
+      copySelectionText()
       return false
     }
-    if (event.ctrlKey && event.shiftKey && event.code === 'KeyV') {
-      void pasteFromClipboard()
-      return false
-    }
-    if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.code === 'KeyV') {
-      // Ctrl+V 交给统一粘贴逻辑：纯图片剪贴板在 Claude Code 中发送 Alt+V；
+    if (event.code === 'KeyV' && ctrl) {
+      // Ctrl+V / Ctrl+Shift+V 交给统一粘贴逻辑：纯图片剪贴板在 Claude Code 中发送 Alt+V；
       // preventDefault 阻止浏览器默认 paste 事件，避免文本被粘贴两次
       event.preventDefault()
       void pasteFromClipboard()
+      return false
+    }
+    if (event.code === 'Insert' && shift && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault()
+      void pasteFromClipboard()
+      return false
+    }
+    if (event.code === 'Insert' && ctrl && !shift) {
+      event.preventDefault()
+      copySelectionText()
       return false
     }
     return true
@@ -165,12 +169,41 @@ function setupCompositionFix(t: Terminal) {
     }
   }
   const scheduleReposition = () => requestAnimationFrame(reposition)
-  textarea.addEventListener('compositionstart', scheduleReposition)
-  textarea.addEventListener('compositionupdate', scheduleReposition)
-  textarea.addEventListener('compositionend', () => {
+  const resetTransform = () => {
     const view = getView()
     if (view) view.style.transform = ''
-  })
+  }
+  textarea.addEventListener('compositionstart', scheduleReposition)
+  textarea.addEventListener('compositionupdate', scheduleReposition)
+  textarea.addEventListener('compositionend', resetTransform)
+  textarea.addEventListener('blur', resetTransform)
+}
+
+function loadWebglAddon() {
+  if (disposed || !term || webglAddon) return
+  try {
+    const addon = new WebglAddon()
+    addon.onContextLoss(() => {
+      // 上下文丢失后销毁并回退 DOM 渲染；稍后尝试重新加载 WebGL（限制次数，避免反复丢失时死循环）
+      addon.dispose()
+      if (webglAddon === addon) webglAddon = null
+      if (disposed || !term || webglAddon || webglRetryCount >= MAX_WEBGL_RETRIES) return
+      webglRetryCount++
+      if (webglRetryTimer) window.clearTimeout(webglRetryTimer)
+      webglRetryTimer = window.setTimeout(
+        () => {
+          webglRetryTimer = 0
+          loadWebglAddon()
+        },
+        800 * webglRetryCount,
+      )
+    })
+    term.loadAddon(addon)
+    webglAddon = addon
+  } catch {
+    webglAddon = null
+    // WebGL 不可用时 xterm 自动退回 DOM 渲染
+  }
 }
 
 function openTarget(target: string) {
@@ -187,12 +220,21 @@ function flushInput() {
   if (!data) return
   const sessionId = props.leaf.sessionId
   if (!sessionId) {
-    // 会话还没创建好：稍后重试，避免丢掉早期输入
+    // 会话还没创建好：稍后重试，避免丢掉早期输入；进入错误/退出态或已销毁后直接丢弃
+    if (disposed || props.leaf.status !== 'pending') return
     inputBuffer = data + inputBuffer
     inputTimer = window.setTimeout(flushInput, 40)
     return
   }
   void rpc.invoke('terminal.write', { sessionId, data: utf8ToBase64(data) }).catch(() => {})
+}
+
+function clearPendingInput() {
+  if (inputTimer) {
+    window.clearTimeout(inputTimer)
+    inputTimer = 0
+  }
+  inputBuffer = ''
 }
 
 function scheduleFit(immediate = false) {
@@ -336,9 +378,15 @@ function closeMenu() {
   menu.value = null
 }
 
-function copySelection() {
+function copySelectionText(): boolean {
   const selection = term?.getSelection()
-  if (selection) void navigator.clipboard.writeText(selection).catch(() => {})
+  if (!selection) return false
+  void navigator.clipboard.writeText(selection).catch(() => {})
+  return true
+}
+
+function copySelection() {
+  copySelectionText()
   term?.focus()
 }
 
@@ -439,6 +487,7 @@ watch(
     if (!pending) return
     // 无论是从退出态还是启动失败态重新启动，都需要重新拉起会话；
     // 启动失败时 sessionId 一直是 undefined，只监听 sessionId 不会触发
+    clearPendingInput()
     term?.reset()
     unregister?.()
     unregister = null
@@ -474,12 +523,22 @@ onMounted(() => {
   } else if (props.leaf.sessionId) {
     unregister = registerTerminalWriter(props.leaf.sessionId, (bytes) => term?.write(bytes))
   }
+  // 新建标签 / 分屏 / 切换工作空间后，已聚焦的窗格应立即可输入，而不是停在触发按钮上
+  if (props.focused) {
+    nextTick(() => {
+      if (disposed) return
+      scheduleFit(true)
+      term?.focus()
+    })
+  }
 })
 
 onBeforeUnmount(() => {
   disposed = true
-  if (inputTimer) window.clearTimeout(inputTimer)
+  clearPendingInput()
   if (resizeTimer) window.clearTimeout(resizeTimer)
+  if (webglRetryTimer) window.clearTimeout(webglRetryTimer)
+  webglRetryTimer = 0
   unregister?.()
   unregister = null
   resizeObserver?.disconnect()
@@ -503,7 +562,7 @@ onBeforeUnmount(() => {
       'claude-done': loadState === 'done',
     }"
     @mousedown="emit('focus', leaf.id)"
-    @contextmenu.capture.prevent="openMenu"
+    @contextmenu.capture.prevent.stop="openMenu"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
     @drop="onDrop"

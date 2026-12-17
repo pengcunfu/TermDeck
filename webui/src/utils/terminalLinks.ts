@@ -1,17 +1,40 @@
 import type { IBuffer, IBufferCell, IBufferLine, ILink, ILinkProvider, Terminal } from '@xterm/xterm'
 
 const URL_PATTERN = /\b(?:https?|file):\/\/[^\s"'<>`]+/gi
-const QUOTED_PATH_PATTERN = /["']([A-Za-z]:[\\/][^"'\r\n]+)["']/g
+const QUOTED_PATH_PATTERN = /["']((?:[A-Za-z]:[\\/]|\\\\)[^"'\r\n]+)["']/g
 const PATH_PATTERN = /(?<![A-Za-z0-9_])(?:[A-Za-z]:[\\/]|\\\\[^\\\s"'<>|?*]+\\[^\s"'<>|?*]*)[^\s"'<>|?*]*/g
-const TRAILING_PUNCT = /[.,;:!?'"`)\]}>。，；：！？）】」』]+$/
+const TRAILING_PUNCT = /[.,;:!?'"`>。，；：！？）】」』]+$/
+const BRACKET_PAIRS: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
 
 interface LinkMatch {
   index: number
   text: string
 }
 
+function countChar(text: string, ch: string): number {
+  let count = 0
+  for (let i = 0; i < text.length; i++) if (text[i] === ch) count++
+  return count
+}
+
+/** 去掉末尾标点；成对闭合括号仅在没有对应开括号时剥离，保留如维基链接的 `Foo_(bar)`。 */
 function trimTrailing(text: string): string {
-  return text.replace(TRAILING_PUNCT, '')
+  let result = text
+  while (result) {
+    const stripped = result.replace(TRAILING_PUNCT, '')
+    if (stripped !== result) {
+      result = stripped
+      continue
+    }
+    const last = result[result.length - 1]
+    const opener = BRACKET_PAIRS[last]
+    if (opener && countChar(result, last) > countChar(result, opener)) {
+      result = result.slice(0, -1)
+      continue
+    }
+    break
+  }
+  return result
 }
 
 function findMatches(lineText: string): LinkMatch[] {
