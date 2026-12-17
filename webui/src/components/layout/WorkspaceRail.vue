@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { formatRelativeTime } from '@/utils/format'
-import { useWorkspacesStore } from '@/stores/workspaces'
+import { useWorkspacesStore, applyTreeMove } from '@/stores/workspaces'
 import { useTerminalsStore } from '@/stores/terminals'
 import { useFilesStore } from '@/stores/files'
 import { useGitStore } from '@/stores/git'
@@ -29,6 +29,84 @@ const ITEM_GAP_LIST = 2
 const RAIL_LIST_WIDTH = 170
 
 const listMode = computed(() => layout.workspaceRailMode === 'list')
+
+const COLLAPSED_KEY = 'termdeck.collapsedWorkspaces'
+function loadCollapsed(): string[] {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+const collapsedIds = ref<string[]>(loadCollapsed())
+
+function isCollapsed(id: string): boolean {
+  return collapsedIds.value.includes(id)
+}
+function setCollapsed(id: string, value: boolean) {
+  const index = collapsedIds.value.indexOf(id)
+  if (value) {
+    if (index < 0) collapsedIds.value.push(id)
+  } else if (index >= 0) {
+    collapsedIds.value.splice(index, 1)
+  }
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsedIds.value))
+  } catch {
+    // 无痕/受限环境下忽略
+  }
+}
+function toggleCollapse(id: string) {
+  setCollapsed(id, !isCollapsed(id))
+}
+
+interface TreeRow {
+  ws: Workspace
+  depth: number
+  hasChildren: boolean
+  collapsed: boolean
+}
+
+const childrenMap = computed(() => {
+  const ids = new Set(workspaces.workspaces.map((w) => w.id))
+  const map = new Map<string, Workspace[]>()
+  for (const w of [...workspaces.workspaces].sort((a, b) => a.order - b.order)) {
+    const key = w.parentId && w.parentId !== w.id && ids.has(w.parentId) ? w.parentId : ''
+    const bucket = map.get(key)
+    if (bucket) bucket.push(w)
+    else map.set(key, [w])
+  }
+  return map
+})
+
+const displayRows = computed<TreeRow[]>(() => {
+  // 依赖折叠状态变化以触发重新计算
+  void collapsedIds.value
+  const map = childrenMap.value
+  const withTree = listMode.value
+  const rows: TreeRow[] = []
+  const visited = new Set<string>()
+  const visit = (parentKey: string, depth: number) => {
+    const children = map.get(parentKey) ?? []
+    for (const ws of children) {
+      if (visited.has(ws.id)) continue
+      visited.add(ws.id)
+      const hasChildren = (map.get(ws.id)?.length ?? 0) > 0
+      const collapsed = withTree && hasChildren && isCollapsed(ws.id)
+      rows.push({ ws, depth: withTree ? depth : 0, hasChildren, collapsed })
+      if (!collapsed) visit(ws.id, depth + 1)
+    }
+  }
+  visit('', 0)
+  for (const ws of workspaces.workspaces) {
+    if (visited.has(ws.id)) continue
+    rows.push({ ws, depth: 0, hasChildren: false, collapsed: false })
+  }
+  return rows
+})
 
 const columnCount = computed(() =>
   listMode.value
@@ -57,6 +135,7 @@ function measureRows() {
 }
 
 const menu = reactive({ visible: false, x: 0, y: 0, workspaceId: '' })
+const menuWs = computed(() => workspaces.workspaces.find((w) => w.id === menu.workspaceId))
 const iconEditor = reactive({
   visible: false,
   workspaceId: '',
@@ -85,6 +164,11 @@ const hoverCardRef = ref<HTMLElement | null>(null)
 let hoverTimer: number | null = null
 
 const hoverWs = computed(() => workspaces.workspaces.find((w) => w.id === hover.workspaceId))
+const hoverParent = computed(() =>
+  hoverWs.value?.parentId
+    ? workspaces.workspaces.find((w) => w.id === hoverWs.value!.parentId)
+    : undefined,
+)
 const hoverGitState = computed(() => git.byWorkspace[hover.workspaceId])
 const hoverGit = computed(() => hoverGitState.value?.status ?? null)
 const hoverTerminalTabs = computed(() => terminals.byWorkspace[hover.workspaceId]?.tabs.length ?? 0)
@@ -260,13 +344,13 @@ function wsTitle(ws: Workspace): string {
 
 function onDragOver(event: DragEvent, ws: Workspace) {
   if (!drag.id) return
-  event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  if (ws.id === drag.id) {
+  if (ws.id === drag.id || workspaces.descendantIds(drag.id).includes(ws.id)) {
     drag.targetId = ''
     drag.pos = ''
     return
   }
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const before = event.clientY < rect.top + rect.height / 2
   drag.targetId = ws.id
@@ -287,30 +371,47 @@ function resetDrag() {
   drag.pos = ''
 }
 
-function computeOrder(): string[] | null {
-  const current = workspaces.workspaces.map((w) => w.id)
-  if (!drag.id || !current.includes(drag.id)) return null
-  const rest = current.filter((id) => id !== drag.id)
-  if (!drag.targetId) return [...rest, drag.id]
-  const targetIdx = rest.indexOf(drag.targetId)
-  if (targetIdx < 0) return null
-  const insertAt = drag.pos === 'before' ? targetIdx : targetIdx + 1
-  rest.splice(insertAt, 0, drag.id)
-  return rest
-}
-
 async function onDrop(event: DragEvent) {
   if (!drag.id) return
-  const ids = computeOrder()
-  const prev = workspaces.workspaces.slice()
+  const moveId = drag.id
+  const targetId = drag.targetId
+  const pos = drag.pos
   resetDrag()
-  if (!ids) return
-  if (ids.every((id, index) => id === prev[index]?.id)) return
+  if (!targetId && pos !== 'end') return
+
+  let parentId: string | null = null
+  let beforeId: string | null = null
+  if (targetId) {
+    const target = workspaces.workspaces.find((w) => w.id === targetId)
+    if (!target) return
+    parentId = target.parentId || null
+    if (pos === 'before') {
+      beforeId = target.id
+    } else {
+      const siblings = workspaces.workspaces
+        .filter((w) => (w.parentId || '') === (parentId || ''))
+        .sort((a, b) => a.order - b.order)
+      const index = siblings.findIndex((w) => w.id === target.id)
+      beforeId = index >= 0 ? siblings[index + 1]?.id ?? null : null
+    }
+  }
+
+  const prev = workspaces.workspaces.slice()
+  const next = applyTreeMove(workspaces.workspaces, moveId, parentId, beforeId)
+  if (
+    next.length === prev.length &&
+    next.every(
+      (w, index) =>
+        w.id === prev[index]?.id && (w.parentId || null) === (prev[index]?.parentId || null),
+    )
+  ) {
+    return
+  }
   // 先本地重排保证跟手，失败再回滚
-  const byId = new Map(prev.map((w) => [w.id, w]))
-  workspaces.workspaces = ids.map((id) => byId.get(id)!).filter(Boolean)
+  workspaces.workspaces = next
+  if (parentId) setCollapsed(parentId, false)
   try {
-    await workspaces.reorder(ids)
+    await workspaces.move(moveId, parentId, beforeId)
   } catch (error) {
     workspaces.workspaces = prev
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -336,6 +437,32 @@ async function addWorkspace() {
     if (!ws) return
     terminals.ensure(ws.id)
     workspaces.setActive(ws.id)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function addSubWorkspace() {
+  const parent = menuWs.value
+  closeMenu()
+  if (!parent) return
+  try {
+    const ws = await workspaces.addFromFolder(parent.id)
+    if (!ws) return
+    setCollapsed(parent.id, false)
+    terminals.ensure(ws.id)
+    workspaces.setActive(ws.id)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function moveToRoot() {
+  const ws = menuWs.value
+  closeMenu()
+  if (!ws || !ws.parentId) return
+  try {
+    await workspaces.move(ws.id, null, null)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
   }
@@ -532,20 +659,27 @@ async function removeWorkspace() {
   const ws = workspaces.workspaces.find((w) => w.id === menu.workspaceId)
   closeMenu()
   if (!ws) return
+  const descendantCount = workspaces.descendantIds(ws.id).length
+  const message =
+    descendantCount > 0
+      ? `移除工作空间「${ws.name}」及其 ${descendantCount} 个子工作区？不会删除磁盘上的文件，但会关闭这些工作空间的所有终端。`
+      : `移除工作空间「${ws.name}」？不会删除磁盘上的文件，但会关闭该工作空间的所有终端。`
   try {
-    await ElMessageBox.confirm(
-      `移除工作空间「${ws.name}」？不会删除磁盘上的文件，但会关闭该工作空间的所有终端。`,
-      '移除工作空间',
-      { confirmButtonText: '移除', cancelButtonText: '取消', type: 'warning' },
-    )
+    await ElMessageBox.confirm(message, '移除工作空间', {
+      confirmButtonText: '移除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
   } catch {
     return
   }
   try {
-    terminals.dropWorkspace(ws.id)
-    delete files.byWorkspace[ws.id]
-    delete git.byWorkspace[ws.id]
-    await workspaces.remove(ws.id)
+    const removedIds = await workspaces.remove(ws.id)
+    for (const id of removedIds) {
+      terminals.dropWorkspace(id)
+      delete files.byWorkspace[id]
+      delete git.byWorkspace[id]
+    }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
   }
@@ -577,54 +711,82 @@ onBeforeUnmount(() => {
       @drop.prevent="onDrop"
     >
       <div
-        v-for="(ws, index) in workspaces.workspaces"
-        :key="ws.id"
+        v-for="(row, index) in displayRows"
+        :key="row.ws.id"
         class="ws-item"
         :class="{
-          active: ws.id === workspaces.activeId,
-          dragging: drag.id === ws.id,
-          'drop-before': drag.id && drag.targetId === ws.id && drag.pos === 'before',
+          active: row.ws.id === workspaces.activeId,
+          dragging: drag.id === row.ws.id,
+          'is-child': listMode && row.depth > 0,
+          'drop-before': drag.id && drag.targetId === row.ws.id && drag.pos === 'before',
           'drop-after':
             drag.id &&
-            ((drag.targetId === ws.id && drag.pos === 'after') ||
-              (!drag.targetId && drag.pos === 'end' && index === workspaces.workspaces.length - 1)),
+            ((drag.targetId === row.ws.id && drag.pos === 'after') ||
+              (!drag.targetId &&
+                drag.pos === 'end' &&
+                index === displayRows.length - 1)),
         }"
-        :aria-label="wsTitle(ws)"
+        :style="listMode ? { paddingLeft: 7 + row.depth * 13 + 'px' } : undefined"
+        :aria-label="wsTitle(row.ws)"
         draggable="true"
-        @click="onItemClick(ws.id)"
-        @contextmenu.prevent="openMenu($event, ws)"
-        @mouseenter="onItemMouseEnter($event, ws)"
+        @click="onItemClick(row.ws.id)"
+        @contextmenu.prevent="openMenu($event, row.ws)"
+        @mouseenter="onItemMouseEnter($event, row.ws)"
         @mouseleave="onItemMouseLeave"
-        @dragstart="onDragStart($event, ws)"
-        @dragover.stop="onDragOver($event, ws)"
+        @dragstart="onDragStart($event, row.ws)"
+        @dragover.stop="onDragOver($event, row.ws)"
         @drop.prevent.stop="onDrop"
         @dragend="onDragEnd"
       >
+        <template v-if="listMode">
+          <button
+            v-if="row.hasChildren"
+            type="button"
+            class="tree-toggle"
+            :class="{ open: !row.collapsed }"
+            :title="row.collapsed ? '展开子工作区' : '折叠子工作区'"
+            :aria-label="row.collapsed ? '展开子工作区' : '折叠子工作区'"
+            @click.stop="toggleCollapse(row.ws.id)"
+            @mousedown.stop
+          >
+            <svg width="8" height="8" viewBox="0 0 8 8">
+              <path
+                d="M2 1l3.5 3L2 7"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <span v-else class="tree-toggle placeholder" />
+        </template>
         <span
           class="avatar"
           :class="{
-            emoji: !isImageIcon(ws.icon) && !!ws.icon,
-            image: isImageIcon(ws.icon),
+            emoji: !isImageIcon(row.ws.icon) && !!row.ws.icon,
+            image: isImageIcon(row.ws.icon),
           }"
-          :style="ws.icon ? undefined : { background: ws.color || '#4c8dff' }"
+          :style="row.ws.icon ? undefined : { background: row.ws.color || '#4c8dff' }"
         >
           <img
-            v-if="isImageIcon(ws.icon)"
+            v-if="isImageIcon(row.ws.icon)"
             class="avatar-img"
-            :src="iconImageUrl(ws.icon)"
+            :src="iconImageUrl(row.ws.icon)"
             alt=""
             draggable="false"
           />
-          <template v-else>{{ ws.icon || initial(ws.name) }}</template>
+          <template v-else>{{ row.ws.icon || initial(row.ws.name) }}</template>
         </span>
-        <span v-if="listMode" class="ws-name">{{ ws.name }}</span>
+        <span v-if="listMode" class="ws-name">{{ row.ws.name }}</span>
         <span
-          v-if="terminals.workspaceClaudeState(ws.id)"
+          v-if="terminals.workspaceClaudeState(row.ws.id)"
           class="ws-claude-badge"
-          :class="terminals.workspaceClaudeState(ws.id)"
+          :class="terminals.workspaceClaudeState(row.ws.id)"
         >
-          <template v-if="terminals.workspaceClaudeState(ws.id) === 'attention'">!</template>
-          <template v-else-if="terminals.workspaceClaudeState(ws.id) === 'done'">✓</template>
+          <template v-if="terminals.workspaceClaudeState(row.ws.id) === 'attention'">!</template>
+          <template v-else-if="terminals.workspaceClaudeState(row.ws.id) === 'done'">✓</template>
         </span>
       </div>
     </div>
@@ -658,6 +820,8 @@ onBeforeUnmount(() => {
       <button @click="openIconEditor">设置图标</button>
       <button @click="startRename">重命名</button>
       <button @click="changeWorkspacePath">修改路径</button>
+      <button @click="addSubWorkspace">添加子工作区</button>
+      <button v-if="menuWs?.parentId" @click="moveToRoot">移出父工作区</button>
       <button class="danger" @click="removeWorkspace">移除工作空间</button>
     </div>
 
@@ -833,6 +997,10 @@ onBeforeUnmount(() => {
             <span class="ws-hover-val">
               {{ hoverTerminalTabs > 0 ? `${hoverTerminalTabs} 个标签` : '未打开终端' }}
             </span>
+          </div>
+          <div v-if="hoverWs.parentId" class="ws-hover-row">
+            <span class="ws-hover-key">父级</span>
+            <span class="ws-hover-val">{{ hoverParent?.name || '未知' }}</span>
           </div>
           <div v-if="hoverWs.lastOpenedAt" class="ws-hover-row">
             <span class="ws-hover-key">打开</span>
@@ -1059,7 +1227,33 @@ onBeforeUnmount(() => {
   padding: 0 7px;
   box-sizing: border-box;
   justify-content: flex-start;
-  gap: 8px;
+  gap: 5px;
+}
+.tree-toggle {
+  width: 12px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.tree-toggle:hover {
+  color: var(--text);
+}
+.tree-toggle svg {
+  transition: transform 0.12s ease;
+}
+.tree-toggle.open svg {
+  transform: rotate(90deg);
+}
+.tree-toggle.placeholder {
+  cursor: default;
+  pointer-events: none;
 }
 .rail.list .ws-item:hover .avatar {
   transform: none;

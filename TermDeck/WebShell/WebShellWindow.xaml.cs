@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Media;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -33,6 +32,7 @@ public partial class WebShellWindow : Window
     private bool _restoreMaximized;
     private DispatcherTimer? _saveStateTimer;
     private readonly SystemNotifier _notifier = new();
+    private readonly NotificationSoundPlayer _notificationSound = new();
     private string? _lastNotifySessionId;
 
     private const uint FlashAll = 0x00000003;
@@ -215,17 +215,8 @@ public partial class WebShellWindow : Window
         if (!IsActive || WindowState == WindowState.Minimized)
             FlashTaskbar();
         _notifier.Show(kind, title, body);
-        try
-        {
-            if (string.Equals(kind, "attention", StringComparison.OrdinalIgnoreCase))
-                SystemSounds.Exclamation.Play();
-            else
-                SystemSounds.Asterisk.Play();
-        }
-        catch
-        {
-            // 无音频设备等情况忽略
-        }
+        // attention 与 done 使用不同的合成音效，不看屏幕也能分辨
+        _notificationSound.Play(kind);
     }
 
     /// <summary>点击系统通知：把窗口带到前台，并让前端跳转到对应的终端窗格。</summary>
@@ -334,7 +325,7 @@ public partial class WebShellWindow : Window
 
             ConfigureCore(core);
 
-            _resources = new WebResourceServer(environment, ResolveWorkspaceFile, ResolveIconFile);
+            _resources = new WebResourceServer(environment, ResolveWorkspaceFile, ResolveIconFile, ResolveSkillFile);
             _resources.Attach(core);
 
             _bridge = new WebShellBridge(core, this);
@@ -369,6 +360,26 @@ public partial class WebShellWindow : Window
             if (workspace is null)
                 return null;
             return TermDeck.Core.Files.Services.WorkspaceFileService.ResolvePath(workspace.Path, relativePath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>files.local/skill 解析器：只允许访问技能根目录内由技能目录名校验过的文件。</summary>
+    private string? ResolveSkillFile(string workspaceId, string source, string dirName, string relativePath)
+    {
+        try
+        {
+            var workspace = TermDeck.Core.Services.CoreServices.Workspaces.Get(workspaceId);
+            if (workspace is null)
+                return null;
+            string? workspacePath = string.Equals(source, "project", StringComparison.OrdinalIgnoreCase)
+                ? workspace.Path
+                : null;
+            return TermDeck.Core.Services.CoreServices.ClaudeSkills.ResolveMediaFile(
+                workspacePath, source, dirName, relativePath);
         }
         catch
         {
@@ -501,6 +512,7 @@ public partial class WebShellWindow : Window
     {
         _notifier.Clicked -= OnNotificationClicked;
         _notifier.Dispose();
+        _notificationSound.Dispose();
         if (_environmentHeld)
         {
             WebView2EnvironmentFactory.Release();

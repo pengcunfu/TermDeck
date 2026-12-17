@@ -7,6 +7,7 @@ namespace TermDeck.Host.WebShell;
 /// <summary>
 /// 给 SPA 提供工作空间内的媒体文件（图片 / PDF / 音频 / 视频）。
 /// 通过 https://files.local/get?workspaceId=...&amp;path=... 访问，宿主按工作空间根目录做白名单与越界校验，支持 Range。
+/// 技能目录内的媒体文件通过 https://files.local/skill?workspaceId=...&amp;source=...&amp;dirName=...&amp;path=... 访问。
 /// </summary>
 internal sealed class WebResourceServer : IDisposable
 {
@@ -22,18 +23,22 @@ internal sealed class WebResourceServer : IDisposable
     private readonly CoreWebView2Environment _environment;
     private readonly Func<string, string, string?> _resolve;
     private readonly Func<string, string?> _resolveIcon;
+    private readonly Func<string, string, string, string, string?> _resolveSkill;
     private CoreWebView2? _core;
 
     /// <param name="resolve">(workspaceId, relativePath) → 绝对路径；非法或越界时返回 null。</param>
     /// <param name="resolveIcon">图标文件名 → 图标目录内的绝对路径；非法时返回 null。</param>
+    /// <param name="resolveSkill">(workspaceId, source, dirName, relativePath) → 技能目录内绝对路径；非法或越界时返回 null。</param>
     public WebResourceServer(
         CoreWebView2Environment environment,
         Func<string, string, string?> resolve,
-        Func<string, string?> resolveIcon)
+        Func<string, string?> resolveIcon,
+        Func<string, string, string, string, string?> resolveSkill)
     {
         _environment = environment;
         _resolve = resolve;
         _resolveIcon = resolveIcon;
+        _resolveSkill = resolveSkill;
     }
 
     public void Attach(CoreWebView2 core)
@@ -65,6 +70,14 @@ internal sealed class WebResourceServer : IDisposable
                 {
                     string iconName = GetQueryValue(uri.Query, "name") ?? "";
                     full = _resolveIcon(iconName);
+                }
+                else if (string.Equals(uri.AbsolutePath, "/skill", StringComparison.OrdinalIgnoreCase))
+                {
+                    string workspaceId = GetQueryValue(uri.Query, "workspaceId") ?? "";
+                    string source = GetQueryValue(uri.Query, "source") ?? "";
+                    string dirName = GetQueryValue(uri.Query, "dirName") ?? "";
+                    string relPath = GetQueryValue(uri.Query, "path") ?? "";
+                    full = _resolveSkill(workspaceId, source, dirName, relPath);
                 }
                 else
                 {

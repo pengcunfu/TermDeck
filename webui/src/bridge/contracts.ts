@@ -11,6 +11,7 @@ export interface Workspace {
   id: string
   name: string
   path: string
+  parentId?: string | null
   color?: string
   icon?: string
   shellId?: string
@@ -294,7 +295,7 @@ export interface Api {
 
   'workspace.list': { params?: undefined; result: { workspaces: Workspace[]; shells: ShellInfo[] } }
   'workspace.pickFolder': { params?: undefined; result: { path?: string } }
-  'workspace.add': { params: { path: string; name?: string }; result: Workspace }
+  'workspace.add': { params: { path: string; name?: string; parentId?: string | null }; result: Workspace }
   'workspace.update': {
     params: { id: string; name?: string; path?: string; color?: string; icon?: string; shellId?: string; startupCommand?: string }
     result: Workspace
@@ -309,7 +310,11 @@ export interface Api {
     result: { icon?: string }
   }
   'workspace.discardIcon': { params: { icon: string }; result: { ok: boolean } }
-  'workspace.remove': { params: { id: string }; result: { ok: boolean } }
+  'workspace.remove': { params: { id: string }; result: { ok: boolean; removedIds: string[] } }
+  'workspace.move': {
+    params: { id: string; parentId: string | null; beforeId?: string | null }
+    result: { workspaces: Workspace[] }
+  }
   'workspace.reorder': { params: { ids: string[] }; result: { workspaces: Workspace[] } }
   'workspace.touch': { params: { id: string }; result: { ok: boolean } }
 

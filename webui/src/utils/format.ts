@@ -38,6 +38,14 @@ export function fileUrl(workspaceId: string, path: string): string {
   return `https://files.local/get?workspaceId=${encodeURIComponent(workspaceId)}&path=${encodeURIComponent(path)}`
 }
 
+/** 技能目录内媒体文件地址（图片 / PDF / 音频 / 视频预览）。 */
+export function skillFileUrl(workspaceId: string, source: string, dirName: string, path: string): string {
+  return (
+    `https://files.local/skill?workspaceId=${encodeURIComponent(workspaceId)}` +
+    `&source=${encodeURIComponent(source)}&dirName=${encodeURIComponent(dirName)}&path=${encodeURIComponent(path)}`
+  )
+}
+
 export function gitStatusLabel(code: string): string {
   switch (code) {
     case 'M':

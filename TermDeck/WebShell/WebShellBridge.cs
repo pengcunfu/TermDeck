@@ -299,9 +299,19 @@ internal sealed class WebShellBridge : IDisposable
             {
                 string path = GetString(parameters, "path") ?? "";
                 string? name = GetString(parameters, "name");
-                Workspace workspace = CoreServices.Workspaces.Add(path, name);
+                string? parentId = GetString(parameters, "parentId");
+                Workspace workspace = CoreServices.Workspaces.Add(path, name, parentId);
                 CoreServices.Watchers.Watch(workspace.Id, workspace.Path);
                 return workspace;
+            }
+
+            case "workspace.move":
+            {
+                List<Workspace> workspaces = CoreServices.Workspaces.Move(
+                    GetString(parameters, "id") ?? "",
+                    GetString(parameters, "parentId"),
+                    GetString(parameters, "beforeId"));
+                return new { workspaces };
             }
 
             case "workspace.update":
@@ -385,10 +395,13 @@ internal sealed class WebShellBridge : IDisposable
             case "workspace.remove":
             {
                 string id = GetString(parameters, "id") ?? "";
-                CoreServices.Watchers.Unwatch(id);
-                CoreServices.Terminals.CloseByWorkspace(id);
-                CoreServices.Workspaces.Remove(id);
-                return new { ok = true };
+                List<Workspace> removed = CoreServices.Workspaces.Remove(id);
+                foreach (Workspace workspace in removed)
+                {
+                    CoreServices.Watchers.Unwatch(workspace.Id);
+                    CoreServices.Terminals.CloseByWorkspace(workspace.Id);
+                }
+                return new { ok = true, removedIds = removed.Select(w => w.Id).ToList() };
             }
 
             case "workspace.reorder":

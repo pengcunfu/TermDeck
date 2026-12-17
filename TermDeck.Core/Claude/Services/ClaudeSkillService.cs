@@ -284,15 +284,23 @@ public sealed class ClaudeSkillService : IDisposable
             throw new FileNotFoundException("技能文件不存在", relative);
 
         var info = new FileInfo(full);
+        string kind = FileTypeDetector.DetectKind(full);
         var result = new ClaudeSkillContent
         {
             Path = WorkspaceFileService.ToRelative(skillDirectory, full),
-            Kind = FileTypeDetector.DetectKind(full),
+            Kind = kind,
             Language = FileTypeDetector.DetectLanguage(full),
             IsMarkdown = IsMarkdownPath(full),
             Size = info.Length,
             MtimeMs = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
         };
+
+        if (kind is "image" or "pdf" or "audio" or "video")
+        {
+            // 媒体文件走 files.local/skill 白名单服务，不读内容
+            result.IsBinary = true;
+            return result;
+        }
 
         byte[] head;
         using (var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -379,6 +387,24 @@ public sealed class ClaudeSkillService : IDisposable
             Ok = true,
             MtimeMs = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
         };
+    }
+
+    /// <summary>解析技能目录内文件的绝对路径（供 files.local/skill 媒体服务做白名单校验）；越界或不存在时返回 null。</summary>
+    public string? ResolveMediaFile(string? workspacePath, string source, string dirName, string? relativePath)
+    {
+        try
+        {
+            string skillDirectory = ResolveSkillDirectory(workspacePath, source, dirName);
+            string relative = (relativePath ?? "").Trim();
+            if (relative.Length == 0)
+                return null;
+            string full = WorkspaceFileService.ResolvePath(skillDirectory, relative);
+            return File.Exists(full) ? full : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>把来源与目录名解析成技能绝对目录，并限制在对应技能根目录内。</summary>

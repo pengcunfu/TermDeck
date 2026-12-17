@@ -2,6 +2,57 @@ import { defineStore } from 'pinia'
 import { rpc } from '@/bridge/rpc'
 import type { ShellInfo, Workspace } from '@/bridge/contracts'
 
+/** 按树的先序生成新列表，应用一次移动（与后端 WorkspaceService.Move 保持一致）。 */
+export function applyTreeMove(
+  list: Workspace[],
+  id: string,
+  parentId: string | null,
+  beforeId: string | null,
+): Workspace[] {
+  const byId = new Map(list.map((w) => [w.id, { ...w }]))
+  const item = byId.get(id)
+  if (!item) return list
+
+  const children = new Map<string, Workspace[]>()
+  const sorted = [...byId.values()].sort((a, b) => a.order - b.order)
+  for (const w of sorted) {
+    if (w.id === id) continue
+    const key = w.parentId && byId.has(w.parentId) && w.parentId !== w.id ? w.parentId : ''
+    const bucket = children.get(key)
+    if (bucket) bucket.push(w)
+    else children.set(key, [w])
+  }
+
+  item.parentId = parentId || null
+  const parentKey = parentId || ''
+  const siblings = children.get(parentKey) ?? []
+  let insertAt = siblings.length
+  if (beforeId) {
+    const idx = siblings.findIndex((w) => w.id === beforeId)
+    if (idx >= 0) insertAt = idx
+  }
+  siblings.splice(insertAt, 0, item)
+  children.set(parentKey, siblings)
+
+  const flat: Workspace[] = []
+  const visited = new Set<string>()
+  const visit = (key: string) => {
+    const bucket = children.get(key)
+    if (!bucket) return
+    for (const w of bucket) {
+      if (visited.has(w.id)) continue
+      visited.add(w.id)
+      flat.push(w)
+      visit(w.id)
+    }
+  }
+  visit('')
+  for (const w of byId.values()) {
+    if (visited.add(w.id)) flat.push(w)
+  }
+  return flat.map((w, index) => ({ ...w, order: index }))
+}
+
 export const useWorkspacesStore = defineStore('workspaces', {
   state: () => ({
     workspaces: [] as Workspace[],
@@ -33,7 +84,7 @@ export const useWorkspacesStore = defineStore('workspaces', {
       this.workspaces = res.workspaces
       this.shells = res.shells
     },
-    async addFromFolder(): Promise<Workspace | null> {
+    async addFromFolder(parentId?: string | null): Promise<Workspace | null> {
       // 对话框打开期间忽略重复点击，避免关掉一个又弹出下一个
       if (this.addingFromFolder) return null
       this.addingFromFolder = true
@@ -41,7 +92,10 @@ export const useWorkspacesStore = defineStore('workspaces', {
         // 原生文件夹对话框是阻塞交互，用户可能停留任意长时间，不能走默认 RPC 超时
         const picked = await rpc.invoke('workspace.pickFolder', undefined, { timeoutMs: 0 })
         if (!picked.path) return null
-        const ws = await rpc.invoke('workspace.add', { path: picked.path })
+        const ws = await rpc.invoke('workspace.add', {
+          path: picked.path,
+          parentId: parentId ?? null,
+        })
         await this.reload()
         return ws
       } finally {
@@ -57,10 +111,35 @@ export const useWorkspacesStore = defineStore('workspaces', {
       if (index >= 0) this.workspaces[index] = updated
       return updated
     },
-    async remove(id: string) {
-      await rpc.invoke('workspace.remove', { id })
+    async move(id: string, parentId: string | null, beforeId?: string | null) {
+      const res = await rpc.invoke('workspace.move', { id, parentId, beforeId: beforeId ?? null })
+      this.workspaces = res.workspaces
+      return res.workspaces
+    },
+    async remove(id: string): Promise<string[]> {
+      const res = await rpc.invoke('workspace.remove', { id })
       await this.reload()
-      if (this.activeId === id) this.activeId = this.workspaces[0]?.id ?? ''
+      const removedIds = res.removedIds?.length ? res.removedIds : [id]
+      if (removedIds.includes(this.activeId)) {
+        this.activeId = this.workspaces[0]?.id ?? ''
+      }
+      return removedIds
+    },
+    /** 取得某工作空间下所有层级的子孙 Id。 */
+    descendantIds(id: string): string[] {
+      const result: string[] = []
+      const stack = [id]
+      const guard = new Set<string>([id])
+      while (stack.length > 0) {
+        const current = stack.pop()!
+        for (const w of this.workspaces) {
+          if ((w.parentId || '') !== current) continue
+          if (!guard.add(w.id)) continue
+          result.push(w.id)
+          stack.push(w.id)
+        }
+      }
+      return result
     },
     setActive(id: string) {
       if (this.activeId === id) return

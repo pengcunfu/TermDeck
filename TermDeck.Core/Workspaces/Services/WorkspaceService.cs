@@ -44,9 +44,14 @@ public sealed class WorkspaceService
             List<Workspace>? loaded = JsonSerializer.Deserialize<List<Workspace>>(json, JsonOptions);
             if (loaded is null)
                 return;
-            _items = loaded.Where(w => !string.IsNullOrWhiteSpace(w.Id) && !string.IsNullOrWhiteSpace(w.Path)).ToList();
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+            _items = loaded
+                .Where(w => !string.IsNullOrWhiteSpace(w.Id) && !string.IsNullOrWhiteSpace(w.Path))
+                .Where(w => seenIds.Add(w.Id))
+                .ToList();
             for (int i = 0; i < _items.Count; i++)
                 _items[i].Order = i;
+            NormalizeTreeAndOrderLocked();
         }
         catch
         {
@@ -82,8 +87,8 @@ public sealed class WorkspaceService
         }
     }
 
-    /// <summary>登记目录；已登记过同一目录时直接返回已有项。</summary>
-    public Workspace Add(string path, string? name = null)
+    /// <summary>登记目录；已登记过同一目录时直接返回已有项（父子归属不同则报错）。</summary>
+    public Workspace Add(string path, string? name = null, string? parentId = null)
     {
         string full = NormalizePath(path);
         if (string.IsNullOrWhiteSpace(full) || !Directory.Exists(full))
@@ -91,10 +96,15 @@ public sealed class WorkspaceService
 
         lock (_gate)
         {
+            string? parent = NormalizeParentLocked(parentId);
             Workspace? existing = _items.FirstOrDefault(
                 w => string.Equals(Path.GetFullPath(w.Path).TrimEnd('\\', '/'), full.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
+            {
+                if (!string.Equals(existing.ParentId, parent, StringComparison.Ordinal))
+                    throw new InvalidOperationException("该目录已添加为工作空间「" + existing.Name + "」");
                 return Clone(existing);
+            }
 
             string dirName = new DirectoryInfo(full).Name;
             if (string.IsNullOrWhiteSpace(dirName))
@@ -104,11 +114,13 @@ public sealed class WorkspaceService
                 Id = Guid.NewGuid().ToString("N"),
                 Name = string.IsNullOrWhiteSpace(name) ? dirName : name!.Trim(),
                 Path = full,
+                ParentId = parent,
                 Color = Palette[_items.Count % Palette.Length],
                 Order = _items.Count,
                 LastOpenedAt = DateTimeOffset.Now.ToString("O"),
             };
             _items.Add(workspace);
+            NormalizeTreeAndOrderLocked();
             SaveLocked();
             return Clone(workspace);
         }
@@ -205,18 +217,69 @@ public sealed class WorkspaceService
         }
     }
 
-    public void Remove(string id)
+    /// <summary>移除工作空间及其所有子孙工作空间，返回被移除的列表。</summary>
+    public List<Workspace> Remove(string id)
     {
         lock (_gate)
         {
-            Workspace? removed = _items.FirstOrDefault(w => w.Id == id);
-            if (removed is null)
-                return;
-            _items.Remove(removed);
-            for (int i = 0; i < _items.Count; i++)
-                _items[i].Order = i;
+            Workspace? root = _items.FirstOrDefault(w => w.Id == id);
+            if (root is null)
+                return [];
+            var removeIds = new HashSet<string>(StringComparer.Ordinal) { root.Id };
+            bool changed = true;
+            while (changed)
+            {
+                changed = false;
+                foreach (Workspace item in _items)
+                {
+                    if (item.ParentId is not null && removeIds.Contains(item.ParentId) && removeIds.Add(item.Id))
+                        changed = true;
+                }
+            }
+            var removed = _items.Where(w => removeIds.Contains(w.Id)).ToList();
+            _items.RemoveAll(w => removeIds.Contains(w.Id));
+            NormalizeTreeAndOrderLocked();
             SaveLocked();
-            DeleteIconFileLocked(removed.Icon);
+            foreach (Workspace item in removed)
+                DeleteIconFileLocked(item.Icon);
+            return removed.Select(Clone).ToList();
+        }
+    }
+
+    /// <summary>把工作空间移动到指定父级下的指定兄弟之前（beforeId 为空则追加到末尾）。</summary>
+    public List<Workspace> Move(string id, string? parentId, string? beforeId = null)
+    {
+        lock (_gate)
+        {
+            Workspace item = _items.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.Ordinal))
+                ?? throw new InvalidOperationException("工作空间不存在");
+            string? newParent = NormalizeParentLocked(parentId, item.Id);
+
+            var children = new Dictionary<string, List<Workspace>>(StringComparer.Ordinal);
+            foreach (Workspace w in _items.OrderBy(w => w.Order))
+            {
+                if (w.Id == item.Id)
+                    continue;
+                string key = w.ParentId ?? "";
+                if (!children.TryGetValue(key, out List<Workspace>? list))
+                    children[key] = list = [];
+                list.Add(w);
+            }
+            item.ParentId = newParent;
+            string parentKey = newParent ?? "";
+            if (!children.TryGetValue(parentKey, out List<Workspace>? siblings))
+                children[parentKey] = siblings = [];
+            int insertAt = siblings.Count;
+            if (!string.IsNullOrWhiteSpace(beforeId))
+            {
+                int index = siblings.FindIndex(w => string.Equals(w.Id, beforeId, StringComparison.Ordinal));
+                if (index >= 0)
+                    insertAt = index;
+            }
+            siblings.Insert(insertAt, item);
+            RebuildOrderLocked(children);
+            SaveLocked();
+            return _items.Select(Clone).ToList();
         }
     }
 
@@ -239,9 +302,108 @@ public sealed class WorkspaceService
             _items = ordered;
             for (int i = 0; i < _items.Count; i++)
                 _items[i].Order = i;
+            NormalizeTreeAndOrderLocked();
             SaveLocked();
             return _items.Select(Clone).ToList();
         }
+    }
+
+    /// <summary>校验父工作空间：空值表示顶级；不能是自身，也不能是自己的后代。</summary>
+    private string? NormalizeParentLocked(string? parentId, string? selfId = null)
+    {
+        if (string.IsNullOrWhiteSpace(parentId))
+            return null;
+        string id = parentId.Trim();
+        if (selfId is not null && string.Equals(id, selfId, StringComparison.Ordinal))
+            throw new InvalidOperationException("不能将工作空间设为自己的子工作区");
+        Workspace parent = _items.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException("父工作空间不存在");
+        if (selfId is not null)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            Workspace? cur = parent;
+            while (cur is not null && seen.Add(cur.Id))
+            {
+                if (string.Equals(cur.Id, selfId, StringComparison.Ordinal))
+                    throw new InvalidOperationException("不能将工作空间移动到自己的子工作区下");
+                cur = cur.ParentId is null ? null : _items.FirstOrDefault(w => w.Id == cur.ParentId);
+            }
+        }
+        return parent.Id;
+    }
+
+    /// <summary>清理无效或成环的父子关系，并按树形先序重排 Order 与列表顺序。</summary>
+    private void NormalizeTreeAndOrderLocked()
+    {
+        var byId = new Dictionary<string, Workspace>(StringComparer.Ordinal);
+        foreach (Workspace item in _items)
+            byId[item.Id] = item;
+
+        foreach (Workspace item in _items)
+        {
+            if (string.IsNullOrWhiteSpace(item.ParentId))
+            {
+                item.ParentId = null;
+                continue;
+            }
+            item.ParentId = item.ParentId!.Trim();
+            if (item.ParentId == item.Id || !byId.ContainsKey(item.ParentId))
+            {
+                item.ParentId = null;
+                continue;
+            }
+            var seen = new HashSet<string>(StringComparer.Ordinal) { item.Id };
+            string? p = item.ParentId;
+            while (p is not null && byId.TryGetValue(p, out Workspace? parent))
+            {
+                if (!seen.Add(p))
+                {
+                    item.ParentId = null;
+                    break;
+                }
+                p = parent.ParentId;
+            }
+        }
+
+        var children = new Dictionary<string, List<Workspace>>(StringComparer.Ordinal);
+        foreach (Workspace item in _items.OrderBy(w => w.Order))
+        {
+            string key = item.ParentId ?? "";
+            if (!children.TryGetValue(key, out List<Workspace>? list))
+                children[key] = list = [];
+            list.Add(item);
+        }
+        RebuildOrderLocked(children);
+    }
+
+    private void RebuildOrderLocked(Dictionary<string, List<Workspace>> children)
+    {
+        var flat = new List<Workspace>(_items.Count);
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        void Visit(string key)
+        {
+            if (!children.TryGetValue(key, out List<Workspace>? list))
+                return;
+            foreach (Workspace item in list)
+            {
+                if (!visited.Add(item.Id))
+                    continue;
+                flat.Add(item);
+                Visit(item.Id);
+            }
+        }
+        Visit("");
+        foreach (Workspace item in _items)
+        {
+            if (visited.Add(item.Id))
+            {
+                item.ParentId = null;
+                flat.Add(item);
+            }
+        }
+        _items = flat;
+        for (int i = 0; i < _items.Count; i++)
+            _items[i].Order = i;
     }
 
     private static string NormalizePath(string path)
@@ -264,6 +426,7 @@ public sealed class WorkspaceService
         Id = w.Id,
         Name = w.Name,
         Path = w.Path,
+        ParentId = w.ParentId,
         Color = w.Color,
         Icon = w.Icon,
         ShellId = w.ShellId,

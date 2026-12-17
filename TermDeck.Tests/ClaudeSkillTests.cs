@@ -103,6 +103,44 @@ public class ClaudeSkillTests
     }
 
     [Fact]
+    public void Read_MediaFiles_ReturnsImageKindAndResolvesForMediaRoute()
+    {
+        using var tmp = new TempDir();
+        string configDir = Path.Combine(tmp.Path, "claude-config");
+        string backupDir = Path.Combine(tmp.Path, "backup");
+        string skillDir = CreateUserSkill(configDir, "demo", "---\nname: demo\n---\n", "assets/icon.ico", "assets/logo.svg");
+        byte[] icoBytes = new byte[22];
+        icoBytes[2] = 1;
+        icoBytes[4] = 1;
+        icoBytes[6] = 16;
+        icoBytes[7] = 16;
+        File.WriteAllBytes(Path.Combine(skillDir, "assets", "icon.ico"), icoBytes);
+        File.WriteAllText(
+            Path.Combine(skillDir, "assets", "logo.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"></svg>");
+
+        using var service = new ClaudeSkillService(configDir, backupDir, enableWatcher: false);
+
+        ClaudeSkillContent icoContent = service.Read(null, "user", "demo", "assets/icon.ico");
+        Assert.Equal("image", icoContent.Kind);
+        Assert.True(icoContent.IsBinary);
+        Assert.Equal("", icoContent.Content);
+
+        ClaudeSkillContent svg = service.Read(null, "user", "demo", "assets/logo.svg");
+        Assert.Equal("image", svg.Kind);
+        Assert.True(svg.IsBinary);
+        Assert.Equal("", svg.Content);
+
+        Assert.Equal(
+            Path.Combine(skillDir, "assets", "icon.ico"),
+            service.ResolveMediaFile(null, "user", "demo", "assets/icon.ico"));
+        Assert.Null(service.ResolveMediaFile(null, "user", "demo", "../other/icon.ico"));
+        Assert.Null(service.ResolveMediaFile(null, "user", "demo", ""));
+        Assert.Null(service.ResolveMediaFile(null, "user", "demo", "assets/missing.ico"));
+        Assert.Null(service.ResolveMediaFile(null, "other", "demo", "assets/icon.ico"));
+    }
+
+    [Fact]
     public void SyncNow_MirrorsFilesAndDeletions()
     {
         using var tmp = new TempDir();

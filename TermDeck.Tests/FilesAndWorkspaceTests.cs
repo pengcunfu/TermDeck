@@ -199,6 +199,34 @@ public class WorkspaceFileServiceTests
     }
 
     [Fact]
+    public void Read_RecognizesIcoAndSvgAsImages()
+    {
+        using var tmp = new TempDir();
+        var service = new WorkspaceFileService();
+        byte[] ico = new byte[22];
+        ico[2] = 1;
+        ico[4] = 1;
+        ico[6] = 16;
+        ico[7] = 16;
+        File.WriteAllBytes(Path.Combine(tmp.Path, "app.ico"), ico);
+        File.WriteAllText(
+            Path.Combine(tmp.Path, "logo.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"></svg>");
+
+        FileReadResult icoRead = service.Read(tmp.Path, "app.ico");
+        Assert.Equal("image", icoRead.Kind);
+        Assert.True(icoRead.IsBinary);
+        Assert.Null(icoRead.Content);
+        Assert.Equal("image/x-icon", FileTypeDetector.GetContentType("app.ico"));
+
+        FileReadResult svgRead = service.Read(tmp.Path, "logo.svg");
+        Assert.Equal("image", svgRead.Kind);
+        Assert.True(svgRead.IsBinary);
+        Assert.Null(svgRead.Content);
+        Assert.Equal("image/svg+xml", FileTypeDetector.GetContentType("logo.svg"));
+    }
+
+    [Fact]
     public void Read_BinaryDetected()
     {
         using var tmp = new TempDir();
@@ -353,6 +381,111 @@ public class WorkspaceServiceTests
         using var tmp = new TempDir();
         var service = new WorkspaceService(Path.Combine(tmp.Path, "w.json"));
         Assert.Throws<InvalidOperationException>(() => service.Add(Path.Combine(tmp.Path, "nope")));
+    }
+
+    [Fact]
+    public void SubWorkspace_AddMoveReparent_KeepsTreeOrder()
+    {
+        using var tmp = new TempDir();
+        string store = Path.Combine(tmp.Path, "workspaces.json");
+        string blogDir = Path.Combine(tmp.Path, "blog");
+        string opsDir = Path.Combine(tmp.Path, "blog-ops");
+        string contentDir = Path.Combine(tmp.Path, "blog-content");
+        string opsChildDir = Path.Combine(tmp.Path, "blog-ops-assistant");
+        Directory.CreateDirectory(blogDir);
+        Directory.CreateDirectory(opsDir);
+        Directory.CreateDirectory(contentDir);
+        Directory.CreateDirectory(opsChildDir);
+
+        var service = new WorkspaceService(store);
+        var blog = service.Add(blogDir);
+        var ops = service.Add(opsDir, "运维", blog.Id);
+        var content = service.Add(contentDir, "发文助手", blog.Id);
+        Assert.Equal(blog.Id, ops.ParentId);
+        Assert.Equal(blog.Id, content.ParentId);
+
+        var list = service.List();
+        Assert.Equal([blog.Id, ops.Id, content.Id], list.Select(w => w.Id).ToArray());
+        Assert.Equal([0, 1, 2], list.Select(w => w.Order).ToArray());
+
+        // 持久化保留父子关系
+        var reloaded = new WorkspaceService(store);
+        Assert.Equal(blog.Id, reloaded.Get(ops.Id)!.ParentId);
+        Assert.Equal(blog.Id, reloaded.Get(content.Id)!.ParentId);
+
+        // 调整兄弟顺序
+        var moved = reloaded.Move(content.Id, blog.Id, ops.Id);
+        Assert.Equal([blog.Id, content.Id, ops.Id], moved.Select(w => w.Id).ToArray());
+
+        // 不能挂到自身或自己的后代下
+        Assert.Throws<InvalidOperationException>(() => reloaded.Move(blog.Id, blog.Id));
+        Assert.Throws<InvalidOperationException>(() => reloaded.Move(blog.Id, content.Id));
+
+        // 三级嵌套后移出为顶级
+        var opsChild = reloaded.Add(opsChildDir, "运维助理", ops.Id);
+        Assert.Equal(ops.Id, opsChild.ParentId);
+        var promoted = reloaded.Move(content.Id, null, null);
+        Assert.Null(promoted.First(w => w.Id == content.Id).ParentId);
+        Assert.Equal(content.Id, promoted[^1].Id);
+        Assert.Equal(ops.Id, promoted.First(w => w.Id == opsChild.Id).ParentId);
+
+        // 同一目录不能以不同父级重复登记
+        Assert.Throws<InvalidOperationException>(() => reloaded.Add(opsDir, null, null));
+    }
+
+    [Fact]
+    public void Remove_CascadesToDescendants()
+    {
+        using var tmp = new TempDir();
+        string store = Path.Combine(tmp.Path, "workspaces.json");
+        string rootDir = Path.Combine(tmp.Path, "root");
+        string childDir = Path.Combine(tmp.Path, "child");
+        string grandDir = Path.Combine(tmp.Path, "grand");
+        string otherDir = Path.Combine(tmp.Path, "other");
+        Directory.CreateDirectory(rootDir);
+        Directory.CreateDirectory(childDir);
+        Directory.CreateDirectory(grandDir);
+        Directory.CreateDirectory(otherDir);
+
+        var service = new WorkspaceService(store);
+        var root = service.Add(rootDir);
+        var child = service.Add(childDir, null, root.Id);
+        var grand = service.Add(grandDir, null, child.Id);
+        var other = service.Add(otherDir);
+
+        var removed = service.Remove(root.Id);
+        Assert.Equal(3, removed.Count);
+        Assert.Contains(removed, w => w.Id == grand.Id);
+        Assert.Equal(other.Id, Assert.Single(service.List()).Id);
+        Assert.Equal(other.Id, Assert.Single(new WorkspaceService(store).List()).Id);
+    }
+
+    [Fact]
+    public void Load_RepairsInvalidAndCyclicParentLinks()
+    {
+        using var tmp = new TempDir();
+        string store = Path.Combine(tmp.Path, "workspaces.json");
+        File.WriteAllText(store, """
+        [
+          {"id":"a","name":"A","path":"C:/a","parentId":"missing","order":0},
+          {"id":"b","name":"B","path":"C:/b","parentId":"b","order":1},
+          {"id":"c","name":"C","path":"C:/c","parentId":"d","order":2},
+          {"id":"d","name":"D","path":"C:/d","parentId":"c","order":3}
+        ]
+        """);
+
+        var list = new WorkspaceService(store).List();
+        Assert.Equal(4, list.Count);
+        var ids = list.Select(w => w.Id).ToHashSet();
+        foreach (var ws in list)
+        {
+            Assert.NotEqual(ws.Id, ws.ParentId);
+            if (ws.ParentId is not null)
+                Assert.Contains(ws.ParentId, ids);
+        }
+        Assert.Null(list.First(w => w.Id == "a").ParentId);
+        Assert.Null(list.First(w => w.Id == "b").ParentId);
+        Assert.Equal([0, 1, 2, 3], list.Select(w => w.Order).ToArray());
     }
 
     [Fact]

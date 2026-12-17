@@ -7,7 +7,7 @@ import { useFilesStore, type DiffTab, type OpenFile } from '@/stores/files'
 import { useGitStore } from '@/stores/git'
 import { useLayoutStore } from '@/stores/layout'
 import type { GitHunk } from '@/bridge/contracts'
-import { fileUrl, formatBytes, formatRelativeTime } from '@/utils/format'
+import { fileUrl, formatBytes, formatRelativeTime, skillFileUrl } from '@/utils/format'
 import CodeEditor from './CodeEditor.vue'
 import DiffView from './DiffView.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
@@ -128,6 +128,14 @@ async function ensureRepoRoot(): Promise<string> {
 
 function editorIsText(file: OpenFile): boolean {
   return file.mode === 'code' || (file.mode === 'markdown' && !file.previewMode)
+}
+
+/** 媒体预览地址：技能文件走 files.local/skill，工作空间文件走 files.local/get。 */
+function mediaUrl(file: OpenFile): string {
+  if (file.origin === 'skill') {
+    return skillFileUrl(wsId.value, file.skillSource ?? 'user', file.skillDirName ?? '', file.path)
+  }
+  return fileUrl(wsId.value, file.path)
 }
 
 async function refreshFileDecorations() {
@@ -702,21 +710,21 @@ onBeforeUnmount(() => {
           />
           <div v-else-if="activeFile.mode === 'markdown'" class="md-body" v-html="activeFile.html"></div>
           <div v-else-if="activeFile.mode === 'image'" class="media-wrap">
-            <img :key="activeFile.path + activeFile.mtimeMs" :src="fileUrl(wsId, activeFile.path)" :alt="activeFile.name" />
+            <img :key="activeFile.path + activeFile.mtimeMs" :src="mediaUrl(activeFile)" :alt="activeFile.name" />
           </div>
           <iframe
             v-else-if="activeFile.mode === 'pdf'"
             :key="activeFile.path + activeFile.mtimeMs"
             class="pdf-frame"
-            :src="`${fileUrl(wsId, activeFile.path)}&t=${activeFile.mtimeMs}`"
+            :src="`${mediaUrl(activeFile)}&t=${activeFile.mtimeMs}`"
             :title="activeFile.name"
           ></iframe>
           <div v-else-if="activeFile.mode === 'audio'" class="media-center">
             <div class="media-name">{{ activeFile.name }}</div>
-            <audio :key="activeFile.path + activeFile.mtimeMs" controls :src="fileUrl(wsId, activeFile.path)"></audio>
+            <audio :key="activeFile.path + activeFile.mtimeMs" controls :src="mediaUrl(activeFile)"></audio>
           </div>
           <div v-else-if="activeFile.mode === 'video'" class="media-center">
-            <video :key="activeFile.path + activeFile.mtimeMs" controls :src="fileUrl(wsId, activeFile.path)"></video>
+            <video :key="activeFile.path + activeFile.mtimeMs" controls :src="mediaUrl(activeFile)"></video>
           </div>
           <div v-else class="binary-info">
             <div class="binary-icon">BIN</div>

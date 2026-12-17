@@ -19,6 +19,8 @@ internal sealed class SystemNotifier : IDisposable
     private const int NIF_INFO = 0x00000010;
     private const int NIIF_INFO = 0x00000001;
     private const int NIIF_WARNING = 0x00000002;
+    // 提示音由 NotificationSoundPlayer 按状态播放，这里关掉托盘气泡自带的系统提示音，避免叠音
+    private const int NIIF_NOSOUND = 0x00000010;
     private const int NIN_BALLOONUSERCLICK = 0x0405;
     private const int IDI_APPLICATION = 32512;
     private const int HWND_MESSAGE = -3;
@@ -97,9 +99,10 @@ internal sealed class SystemNotifier : IDisposable
         var data = CreateData(NIF_INFO);
         data.szInfoTitle = Truncate(title, 63);
         data.szInfo = Truncate(body, 255);
-        data.dwInfoFlags = (uint)(string.Equals(kind, "attention", StringComparison.OrdinalIgnoreCase)
-            ? NIIF_WARNING
-            : NIIF_INFO);
+        data.dwInfoFlags = (uint)(NIIF_NOSOUND
+            | (string.Equals(kind, "attention", StringComparison.OrdinalIgnoreCase)
+                ? NIIF_WARNING
+                : NIIF_INFO));
         Shell_NotifyIcon(NIM_MODIFY, ref data);
     }
 
