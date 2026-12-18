@@ -103,6 +103,13 @@ function close() {
           <span class="about-value">v{{ app.info?.version || '-' }}</span>
         </div>
         <div class="about-row">
+          <span class="about-label">运行模式</span>
+          <span class="about-value">
+            <span v-if="app.info?.devMode" class="dev-tag">开发模式（Debug 构建）</span>
+            <span v-else>正式版</span>
+          </span>
+        </div>
+        <div class="about-row">
           <span class="about-label">数据目录</span>
           <span class="about-value selectable mono" :title="app.info?.dataDir">
             {{ app.info?.dataDir || '-' }}
@@ -234,6 +241,14 @@ function close() {
   min-width: 0;
   color: var(--text);
   overflow-wrap: anywhere;
+}
+.dev-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #d97706;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
 }
 .mono {
   font-family: var(--font-mono);

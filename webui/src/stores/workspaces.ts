@@ -127,6 +127,12 @@ export const useWorkspacesStore = defineStore('workspaces', {
         this.addingFromFolder = false
       }
     },
+    async addTemp(parentId?: string | null): Promise<Workspace> {
+      const ws = await rpc.invoke('workspace.addTemp', { parentId: parentId ?? null })
+      await this.reload()
+      this.pathExists[ws.id] = true
+      return ws
+    },
     async update(
       id: string,
       patch: { name?: string; path?: string; color?: string; icon?: string; shellId?: string; startupCommand?: string },

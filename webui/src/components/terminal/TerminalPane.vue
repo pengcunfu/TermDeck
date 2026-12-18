@@ -439,8 +439,13 @@ function hasPathDrag(event: DragEvent): boolean {
   return !!types && Array.from(types).includes('application/x-termdeck-path')
 }
 
+function hasFileDrop(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types
+  return !!types && Array.from(types).includes('Files')
+}
+
 function onDragOver(event: DragEvent) {
-  if (!hasPathDrag(event)) return
+  if (!hasPathDrag(event) && !hasFileDrop(event)) return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
   dragOver.value = true
@@ -453,24 +458,49 @@ function onDragLeave(event: DragEvent) {
   dragOver.value = false
 }
 
-function onDrop(event: DragEvent) {
-  if (!hasPathDrag(event)) return
+async function onDrop(event: DragEvent) {
+  if (hasPathDrag(event)) {
+    event.preventDefault()
+    dragOver.value = false
+    const raw = event.dataTransfer?.getData('application/x-termdeck-path')
+    if (!raw) return
+    try {
+      const data = JSON.parse(raw) as { path?: string; isDir?: boolean }
+      if (data.path) insertPath(data.path)
+    } catch {
+      // 忽略无法解析的拖拽数据
+    }
+    return
+  }
+
+  if (!hasFileDrop(event)) return
   event.preventDefault()
   dragOver.value = false
-  const raw = event.dataTransfer?.getData('application/x-termdeck-path')
-  if (!raw) return
+  const files = event.dataTransfer?.files
+  if (!files || files.length === 0) return
+  const droppedFiles = Array.from(files)
   try {
-    const data = JSON.parse(raw) as { path?: string; isDir?: boolean }
-    if (data.path) insertPath(data.path)
+    const result = await rpc.invoke(
+      'terminal.resolveDroppedPaths',
+      { count: droppedFiles.length },
+      { additionalObjects: droppedFiles },
+    )
+    const paths = result?.paths ?? []
+    if (paths.length > 0) insertPaths(paths)
   } catch {
-    // 忽略无法解析的拖拽数据
+    // 无法解析拖入文件路径时忽略
   }
 }
 
-function insertPath(path: string) {
+function formatPath(path: string): string {
   let text = path.replace(/\/+$/, '')
   if (/[\s"'&|<>^()$`;]/.test(text)) text = `"${text}"`
-  text += ' '
+  return text
+}
+
+function insertPaths(paths: string[]) {
+  if (paths.length === 0) return
+  const text = paths.map(formatPath).join(' ') + ' '
   if (term) {
     term.paste(text)
     term.focus()
@@ -479,6 +509,10 @@ function insertPath(path: string) {
   const sessionId = props.leaf.sessionId
   if (!sessionId) return
   void rpc.invoke('terminal.write', { sessionId, data: utf8ToBase64(text) }).catch(() => {})
+}
+
+function insertPath(path: string) {
+  insertPaths([path])
 }
 
 watch(

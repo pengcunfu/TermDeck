@@ -41,6 +41,7 @@ function close() {
     <div class="brand">
       <BrandLogo :size="20" />
       <span class="app-name">燧岚工作台</span>
+      <span v-if="app.info?.devMode" class="dev-badge" title="开发模式（Debug 构建），与正式版区分">DEV</span>
     </div>
     <div v-if="active" class="title-info">
       <span class="dot" :style="{ background: active.color || 'var(--accent)' }"></span>
@@ -117,6 +118,17 @@ function close() {
   font-size: 12.5px;
   letter-spacing: 0.3px;
   color: var(--titlebar-text);
+}
+.dev-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #d97706;
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  line-height: 1.35;
+  flex-shrink: 0;
 }
 .title-info {
   display: flex;

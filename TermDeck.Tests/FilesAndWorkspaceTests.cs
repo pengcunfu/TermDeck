@@ -384,6 +384,41 @@ public class WorkspaceServiceTests
     }
 
     [Fact]
+    public void AddTemporary_CreatesDataDirWorkspaceAndCleansUpOnRemove()
+    {
+        using var tmp = new TempDir();
+        string store = Path.Combine(tmp.Path, "workspaces.json");
+        var service = new WorkspaceService(store);
+
+        var first = service.AddTemporary();
+        Assert.True(first.Temporary);
+        Assert.Equal("临时工作区", first.Name);
+        Assert.True(Directory.Exists(first.Path));
+        Assert.StartsWith(Path.Combine(tmp.Path, "temp-workspaces"), first.Path, StringComparison.OrdinalIgnoreCase);
+        File.WriteAllText(Path.Combine(first.Path, "scratch.txt"), "hi");
+
+        var second = service.AddTemporary();
+        Assert.True(second.Temporary);
+        Assert.Equal("临时工作区 2", second.Name);
+        Assert.NotEqual(first.Path, second.Path);
+
+        var reloaded = new WorkspaceService(store);
+        Assert.True(reloaded.Get(first.Id)!.Temporary);
+
+        reloaded.Remove(first.Id);
+        Assert.False(Directory.Exists(first.Path));
+        Assert.True(Directory.Exists(second.Path));
+
+        // 普通工作空间移除时不删除磁盘目录
+        string project = Path.Combine(tmp.Path, "project");
+        Directory.CreateDirectory(project);
+        var normal = reloaded.Add(project);
+        Assert.False(normal.Temporary);
+        reloaded.Remove(normal.Id);
+        Assert.True(Directory.Exists(project));
+    }
+
+    [Fact]
     public void SubWorkspace_AddMoveReparent_KeepsTreeOrder()
     {
         using var tmp = new TempDir();

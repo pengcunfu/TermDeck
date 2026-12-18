@@ -64,6 +64,9 @@ public partial class WebShellWindow : Window
     public WebShellWindow()
     {
         InitializeComponent();
+        // 任务栏 / Alt-Tab / 任务管理器里的窗口名带上开发标记，便于与正式版区分
+        if (IsDevMode)
+            Title = "燧岚工作台 [开发模式]";
         // WebView2 默认背景是白色：在页面首帧绘制前会露出一整块白屏。
         // 设为与窗口背景一致的深色，窗口显示即露出 WebView，加载在页面内完成。
         _browser.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xFF, 0x1E, 0x1E, 0x1E);
@@ -175,6 +178,14 @@ public partial class WebShellWindow : Window
     /// <summary>开发模式：设置 TERMDECK_WEBUI_URL 指向 Vite dev server 时直接从那里加载界面。</summary>
     public static string DevWebUiUrl =>
         Environment.GetEnvironmentVariable("TERMDECK_WEBUI_URL")?.Trim() ?? "";
+
+    /// <summary>开发模式：Debug 构建（make run）或设置了 TERMDECK_WEBUI_URL。正式发布用 Release 构建，为 false。</summary>
+    public static bool IsDevMode { get; } =
+#if DEBUG
+        true;
+#else
+        DevWebUiUrl.Length > 0;
+#endif
 
     public bool IsTrustedOrigin(string? source)
     {

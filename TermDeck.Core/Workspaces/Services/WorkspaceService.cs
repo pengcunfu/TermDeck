@@ -23,6 +23,7 @@ public sealed class WorkspaceService
 
     private readonly string _storePath;
     private readonly string _iconDirectory;
+    private readonly string _tempDirectory;
     private readonly object _gate = new();
     private List<Workspace> _items = [];
 
@@ -30,7 +31,9 @@ public sealed class WorkspaceService
     {
         _storePath = storePath ?? AppPaths.WorkspacesFile;
         string? dir = Path.GetDirectoryName(Path.GetFullPath(_storePath));
-        _iconDirectory = Path.Combine(string.IsNullOrEmpty(dir) ? "." : dir, "icons");
+        string dataDirectory = string.IsNullOrEmpty(dir) ? "." : dir;
+        _iconDirectory = Path.Combine(dataDirectory, "icons");
+        _tempDirectory = Path.Combine(dataDirectory, "temp-workspaces");
         Load();
     }
 
@@ -116,6 +119,45 @@ public sealed class WorkspaceService
                 Path = full,
                 ParentId = parent,
                 Color = Palette[_items.Count % Palette.Length],
+                Order = _items.Count,
+                LastOpenedAt = DateTimeOffset.Now.ToString("O"),
+            };
+            _items.Add(workspace);
+            NormalizeTreeAndOrderLocked();
+            SaveLocked();
+            return Clone(workspace);
+        }
+    }
+
+    /// <summary>在数据目录下新建一个临时工作区目录并登记为工作空间。</summary>
+    public Workspace AddTemporary(string? parentId = null)
+    {
+        lock (_gate)
+        {
+            string? parent = NormalizeParentLocked(parentId);
+            Directory.CreateDirectory(_tempDirectory);
+            int index = 1;
+            string name;
+            string full;
+            while (true)
+            {
+                name = index == 1 ? "临时工作区" : "临时工作区 " + index;
+                full = NormalizePath(Path.Combine(_tempDirectory, "temp-" + index));
+                bool nameTaken = _items.Any(w => string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (!Directory.Exists(full) && !nameTaken)
+                    break;
+                index++;
+            }
+            Directory.CreateDirectory(full);
+
+            var workspace = new Workspace
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = name,
+                Path = full,
+                ParentId = parent,
+                Color = Palette[_items.Count % Palette.Length],
+                Icon = "⏳",
                 Order = _items.Count,
                 LastOpenedAt = DateTimeOffset.Now.ToString("O"),
             };
@@ -241,7 +283,10 @@ public sealed class WorkspaceService
             NormalizeTreeAndOrderLocked();
             SaveLocked();
             foreach (Workspace item in removed)
+            {
                 DeleteIconFileLocked(item.Icon);
+                DeleteTempDirectory(item.Path);
+            }
             return removed.Select(Clone).ToList();
         }
     }
@@ -421,7 +466,7 @@ public sealed class WorkspaceService
         }
     }
 
-    private static Workspace Clone(Workspace w) => new()
+    private Workspace Clone(Workspace w) => new()
     {
         Id = w.Id,
         Name = w.Name,
@@ -433,5 +478,43 @@ public sealed class WorkspaceService
         StartupCommand = w.StartupCommand,
         Order = w.Order,
         LastOpenedAt = w.LastOpenedAt,
+        Temporary = IsTemporaryPath(w.Path),
     };
+
+    /// <summary>判断路径是否位于数据目录下的临时工作区根目录内。</summary>
+    private bool IsTemporaryPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+        try
+        {
+            string full = Path.GetFullPath(path).TrimEnd('\\', '/');
+            string root = Path.GetFullPath(_tempDirectory).TrimEnd('\\', '/');
+            return full.Equals(root, StringComparison.OrdinalIgnoreCase)
+                || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>移除临时工作区时一并删除其在数据目录下的目录（其他目录保持不动）。</summary>
+    private void DeleteTempDirectory(string? path)
+    {
+        if (!IsTemporaryPath(path))
+            return;
+        try
+        {
+            string full = Path.GetFullPath(path!).TrimEnd('\\', '/');
+            if (full.Equals(Path.GetFullPath(_tempDirectory).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                return;
+            if (Directory.Exists(full))
+                Directory.Delete(full, recursive: true);
+        }
+        catch
+        {
+            // 文件被占用等情况下忽略，不影响移除工作空间
+        }
+    }
 }

@@ -185,8 +185,9 @@ internal sealed class WebShellBridge : IDisposable
             JsonElement? parameters = root.TryGetProperty("params", out JsonElement parametersElement)
                 ? parametersElement.Clone()
                 : null;
+            string[] droppedPaths = ReadAdditionalFilePaths(e);
 
-            object? result = await DispatchAsync(method, parameters).ConfigureAwait(true);
+            object? result = await DispatchAsync(method, parameters, droppedPaths).ConfigureAwait(true);
             PostResult(id, result);
         }
         catch (Exception ex)
@@ -227,7 +228,7 @@ internal sealed class WebShellBridge : IDisposable
         }
     }
 
-    private async Task<object?> DispatchAsync(string method, JsonElement? parameters)
+    private async Task<object?> DispatchAsync(string method, JsonElement? parameters, string[]? droppedPaths = null)
     {
         switch (method)
         {
@@ -242,6 +243,7 @@ internal sealed class WebShellBridge : IDisposable
                     shells = ShellCatalog.GetShells(),
                     claudeHooksSettings = ClaudeHookSetup.UserHooksInstalled ? null : ClaudeHookSetup.SettingsPath,
                     codexHooksInstalled = CodexHookSetup.UserHooksInstalled,
+                    devMode = WebShellWindow.IsDevMode,
                 };
                 if (method == "app.ready")
                     _ready.TrySetResult(true);
@@ -326,6 +328,13 @@ internal sealed class WebShellBridge : IDisposable
                 string? name = GetString(parameters, "name");
                 string? parentId = GetString(parameters, "parentId");
                 Workspace workspace = CoreServices.Workspaces.Add(path, name, parentId);
+                CoreServices.Watchers.Watch(workspace.Id, workspace.Path);
+                return workspace;
+            }
+
+            case "workspace.addTemp":
+            {
+                Workspace workspace = CoreServices.Workspaces.AddTemporary(GetString(parameters, "parentId"));
                 CoreServices.Watchers.Watch(workspace.Id, workspace.Path);
                 return workspace;
             }
@@ -490,6 +499,12 @@ internal sealed class WebShellBridge : IDisposable
 
             case "terminal.list":
                 return new { sessions = CoreServices.Terminals.List() };
+
+            case "terminal.resolveDroppedPaths":
+            {
+                int count = Math.Clamp(GetInt(parameters, "count", 0), 0, 1000);
+                return new { paths = (droppedPaths ?? Array.Empty<string>()).Take(count).ToArray() };
+            }
 
             case "system.openExternal":
                 ExternalLauncher.Open(GetString(parameters, "target") ?? "");
@@ -1386,6 +1401,26 @@ internal sealed class WebShellBridge : IDisposable
         {
             // 剪贴板被其他进程占用时按无图片处理
             return false;
+        }
+    }
+
+    private static string[] ReadAdditionalFilePaths(CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            if (e.AdditionalObjects is not { Count: > 0 } objects)
+                return Array.Empty<string>();
+            var paths = new List<string>(objects.Count);
+            foreach (object? item in objects)
+            {
+                if (item is CoreWebView2File file && !string.IsNullOrWhiteSpace(file.Path))
+                    paths.Add(file.Path);
+            }
+            return paths.ToArray();
+        }
+        catch
+        {
+            return Array.Empty<string>();
         }
     }
 

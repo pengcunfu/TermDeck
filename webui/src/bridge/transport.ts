@@ -1,7 +1,7 @@
 import type { Method, Params, Result } from './contracts'
 
 export interface Transport {
-  send(message: unknown): void
+  send(message: unknown, additionalObjects?: unknown[]): void
   onMessage(handler: (data: unknown) => void): () => void
 }
 
@@ -10,6 +10,7 @@ declare global {
     chrome?: {
       webview?: {
         postMessage(message: unknown): void
+        postMessageWithAdditionalObjects?(message: unknown, additionalObjects: ArrayLike<unknown>): void
         addEventListener(type: 'message', listener: (event: MessageEvent) => void): void
         removeEventListener(type: 'message', listener: (event: MessageEvent) => void): void
       }
@@ -21,7 +22,11 @@ declare global {
 class WebViewTransport implements Transport {
   private readonly webview = window.chrome!.webview!
 
-  send(message: unknown): void {
+  send(message: unknown, additionalObjects?: unknown[]): void {
+    if (additionalObjects?.length && this.webview.postMessageWithAdditionalObjects) {
+      this.webview.postMessageWithAdditionalObjects(message, additionalObjects)
+      return
+    }
     this.webview.postMessage(message)
   }
 
@@ -34,7 +39,7 @@ class WebViewTransport implements Transport {
 
 /** 普通浏览器里预览 UI 用的最小假数据后端。 */
 class MockTransport implements Transport {
-  send(message: unknown): void {
+  send(message: unknown, _additionalObjects?: unknown[]): void {
     const request = message as { id: number; method: string; params?: Record<string, unknown> }
     window.setTimeout(() => {
       try {
@@ -67,6 +72,7 @@ class MockTransport implements Transport {
           name: '燧岚工作台（浏览器预览）',
           version: '0.1.0',
           dataDir: '(mock)',
+          devMode: true,
           shells: [
             { id: 'pwsh', name: 'PowerShell 7', executable: 'pwsh.exe', arguments: '-NoLogo', available: true, unixLike: false },
             { id: 'cmd', name: '命令提示符 (cmd)', executable: 'cmd.exe', arguments: '', available: true, unixLike: false },

@@ -18,6 +18,8 @@ export interface Workspace {
   startupCommand?: string
   order: number
   lastOpenedAt?: string
+  /** 是否为存放在数据目录下的临时工作区 */
+  temporary?: boolean
 }
 
 export interface WorkspaceIconCandidate {
@@ -333,6 +335,8 @@ export interface AppInfo {
   claudeHooksSettings?: string
   /** Codex hooks 是否已写入 ~/.codex/hooks.json，为 true 时启动 codex 追加信任绕过参数。 */
   codexHooksInstalled?: boolean
+  /** 开发模式：Debug 构建（make run）或加载前端 dev server 时为 true，界面显示开发标识。 */
+  devMode?: boolean
 }
 
 export interface Api {
@@ -354,6 +358,7 @@ export interface Api {
   'workspace.pathStatus': { params?: undefined; result: { paths: Record<string, boolean> } }
   'workspace.pickFolder': { params?: { title?: string }; result: { path?: string } }
   'workspace.add': { params: { path: string; name?: string; parentId?: string | null }; result: Workspace }
+  'workspace.addTemp': { params?: { parentId?: string | null }; result: Workspace }
   'workspace.update': {
     params: { id: string; name?: string; path?: string; color?: string; icon?: string; shellId?: string; startupCommand?: string }
     result: Workspace
@@ -397,6 +402,7 @@ export interface Api {
     result: { data: string; exited: boolean; exitCode?: number }
   }
   'terminal.list': { params?: undefined; result: { sessions: TerminalSessionInfo[] } }
+  'terminal.resolveDroppedPaths': { params: { count: number }; result: { paths: string[] } }
 
   'files.list': {
     params: { workspaceId: string; path: string; showHidden?: boolean }

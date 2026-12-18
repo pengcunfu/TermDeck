@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace TermDeck.Core.Workspaces.Models;
 
 /// <summary>工作空间 = 一个项目目录，附带终端默认 shell 与启动命令。</summary>
@@ -14,4 +16,7 @@ public sealed class Workspace
     public string? StartupCommand { get; set; }
     public int Order { get; set; }
     public string? LastOpenedAt { get; set; }
+    /// <summary>是否为存放在数据目录下的临时工作区（由路径推导，不写入配置）。</summary>
+    [JsonIgnore]
+    public bool Temporary { get; set; }
 }

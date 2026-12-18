@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   useTerminalsStore,
   type ClaudeState,
@@ -8,7 +8,7 @@ import {
 } from '@/stores/terminals'
 import { useWorkspacesStore } from '@/stores/workspaces'
 
-defineProps<{ modelValue: boolean }>()
+const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   jump: [payload: { wsId: string; tabId: string; paneId: string }]
@@ -16,6 +16,26 @@ const emit = defineEmits<{
 
 const terminals = useTerminalsStore()
 const workspaces = useWorkspacesStore()
+
+/** 状态筛选维度；普通终端（没有 Claude / Codex 状态上报）归入「运行中」。 */
+type StateFilter = 'all' | 'running' | 'attention' | 'done'
+
+const STATE_FILTERS: { key: StateFilter; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'running', label: '运行中' },
+  { key: 'attention', label: '需要确认' },
+  { key: 'done', label: '已完成' },
+]
+
+const activeFilter = ref<StateFilter>('all')
+
+// 每次打开回到「全部」，避免上次筛选让列表看起来是空的
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) activeFilter.value = 'all'
+  },
+)
 
 interface RunningTerminal {
   key: string
@@ -43,7 +63,7 @@ function walkLeaves(node: PaneNode, visit: (leaf: PaneLeaf) => void) {
   }
 }
 
-const items = computed<RunningTerminal[]>(() => {
+const allItems = computed<RunningTerminal[]>(() => {
   const result: RunningTerminal[] = []
   for (const ws of workspaces.workspaces) {
     const state = terminals.byWorkspace[ws.id]
@@ -91,6 +111,31 @@ function itemState(item: RunningTerminal): ClaudeState | undefined {
   return item.codexState ?? item.claudeState
 }
 
+/** 筛选归属：没有状态上报的普通终端按「运行中」算。 */
+function itemFilterState(item: RunningTerminal): StateFilter {
+  return itemState(item) ?? 'running'
+}
+
+const filterCounts = computed<Record<StateFilter, number>>(() => {
+  const counts: Record<StateFilter, number> = {
+    all: allItems.value.length,
+    running: 0,
+    attention: 0,
+    done: 0,
+  }
+  for (const item of allItems.value) counts[itemFilterState(item)] += 1
+  return counts
+})
+
+const items = computed<RunningTerminal[]>(() => {
+  if (activeFilter.value === 'all') return allItems.value
+  return allItems.value.filter((item) => itemFilterState(item) === activeFilter.value)
+})
+
+const activeFilterLabel = computed(
+  () => STATE_FILTERS.find((f) => f.key === activeFilter.value)?.label ?? '',
+)
+
 function itemMessage(item: RunningTerminal): string | undefined {
   return item.codexState ? item.codexMessage : item.claudeMessage
 }
@@ -108,14 +153,28 @@ function jump(item: RunningTerminal) {
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="items.length > 0 ? `运行中的终端（${items.length}）` : '运行中的终端'"
+    :title="allItems.length > 0 ? `运行中的终端（${allItems.length}）` : '运行中的终端'"
     width="560px"
     append-to-body
     :close-on-click-modal="true"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="rt-body">
-      <div v-if="items.length === 0" class="rt-empty">当前没有正在执行任务的终端</div>
+      <div class="seg">
+        <button
+          v-for="filter in STATE_FILTERS"
+          :key="filter.key"
+          type="button"
+          class="seg-btn"
+          :class="{ active: activeFilter === filter.key }"
+          @click="activeFilter = filter.key"
+        >
+          {{ filter.label }}
+          <span class="badge">{{ filterCounts[filter.key] }}</span>
+        </button>
+      </div>
+      <div v-if="allItems.length === 0" class="rt-empty">当前没有正在执行任务的终端</div>
+      <div v-else-if="items.length === 0" class="rt-empty">没有状态为「{{ activeFilterLabel }}」的终端</div>
       <div v-else class="rt-list">
         <button
           v-for="item in items"
@@ -163,6 +222,50 @@ function jump(item: RunningTerminal) {
   max-height: 60vh;
   min-height: 80px;
 }
+.seg {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+.seg-btn {
+  flex: 1;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.seg-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.seg-btn.active {
+  background: var(--bg-panel-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.badge {
+  background: var(--bg-active);
+  color: var(--text-muted);
+  border-radius: 8px;
+  font-size: 10.5px;
+  padding: 0 6px;
+  line-height: 15px;
+}
+.seg-btn.active .badge {
+  color: var(--text);
+}
 .rt-empty {
   padding: 34px 12px;
   text-align: center;
@@ -173,6 +276,8 @@ function jump(item: RunningTerminal) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
 }

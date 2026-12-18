@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { ElMessageBox } from 'element-plus'
 import { rpc } from '@/bridge/rpc'
 import { base64ToBytes } from '@/utils/base64'
 import type { TerminalSessionInfo } from '@/bridge/contracts'
@@ -225,6 +226,46 @@ function deserializeNode(node: SerializedNode): PaneNode {
     ratio: typeof node.ratio === 'number' ? Math.min(0.9, Math.max(0.1, node.ratio)) : 0.5,
     first: deserializeNode(node.first),
     second: deserializeNode(node.second),
+  }
+}
+
+/**
+ * 窗格是否正在运行任务：后端探测到有子进程在跑，或 Claude / Codex 处于运行中 / 待确认状态。
+ * 仅停在 shell 提示符的空闲终端不算正在运行。
+ */
+function leafIsActive(leaf: PaneLeaf, busySessions: Record<string, boolean>): boolean {
+  if (leaf.status === 'running' && leaf.sessionId && busySessions[leaf.sessionId]) return true
+  return (
+    leaf.claudeState === 'running' ||
+    leaf.claudeState === 'attention' ||
+    leaf.codexState === 'running' ||
+    leaf.codexState === 'attention'
+  )
+}
+
+function collectActivePanes(node: PaneNode, busySessions: Record<string, boolean>, out: string[]) {
+  walkLeaves(node, (leaf) => {
+    if (leafIsActive(leaf, busySessions)) out.push(leaf.title || leaf.command || '终端')
+  })
+}
+
+/** 关闭前确认：有正在运行任务的终端时弹窗提示，用户取消则返回 false。 */
+async function confirmCloseActive(names: string[]): Promise<boolean> {
+  if (names.length === 0) return true
+  const message =
+    names.length === 1
+      ? `终端「${names[0]}」正在运行，关闭后将终止其中的任务，确定要关闭吗？`
+      : `以下 ${names.length} 个终端正在运行，关闭后将终止其中的任务，确定要关闭吗？\n${names.map((n) => `· ${n}`).join('\n')}`
+  try {
+    await ElMessageBox.confirm(message, '关闭运行中的终端', {
+      confirmButtonText: '仍然关闭',
+      cancelButtonText: '取消',
+      type: 'warning',
+      customStyle: { whiteSpace: 'pre-line' },
+    })
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -574,17 +615,32 @@ export const useTerminalsStore = defineStore('terminals', {
       return newLeafId
     },
 
-    closePane(wsId: string, paneId: string) {
+    async closePane(wsId: string, paneId: string) {
       const state = this.byWorkspace[wsId]
       if (!state) return
-      const tab = state.tabs.find((t) => {
-        let found = false
-        walkLeaves(t.root, (leaf) => {
-          if (leaf.id === paneId) found = true
+      let targetTab: TerminalTab | undefined
+      let targetLeaf: PaneLeaf | undefined
+      for (const tab of state.tabs) {
+        walkLeaves(tab.root, (leaf) => {
+          if (leaf.id === paneId) {
+            targetTab = tab
+            targetLeaf = leaf
+          }
         })
-        return found
+      }
+      if (!targetTab || !targetLeaf) return
+      const activeLeaf = targetLeaf
+      await this.refreshRunningTasks()
+      const names: string[] = []
+      if (leafIsActive(activeLeaf, this.busySessions)) names.push(activeLeaf.title || activeLeaf.command || '终端')
+      if (!(await confirmCloseActive(names))) return
+      if (this.byWorkspace[wsId] !== state) return
+      const tab = targetTab
+      let exists = false
+      walkLeaves(tab.root, (leaf) => {
+        if (leaf.id === paneId) exists = true
       })
-      if (!tab) return
+      if (!exists) return
       let closingSession = ''
       walkLeaves(tab.root, (leaf) => {
         if (leaf.id === paneId && leaf.sessionId) closingSession = leaf.sessionId
@@ -605,15 +661,32 @@ export const useTerminalsStore = defineStore('terminals', {
         return node
       }
       const newRoot = remove(tab.root)
-      if (newRoot === null) this.closeTab(wsId, tab.id)
+      if (newRoot === null) this.applyCloseTabs(wsId, [tab.id])
       else tab.root = newRoot
     },
 
-    closeTab(wsId: string, tabId: string) {
-      this.closeTabs(wsId, [tabId])
+    async closeTab(wsId: string, tabId: string): Promise<boolean> {
+      return this.closeTabs(wsId, [tabId])
     },
 
-    closeTabs(wsId: string, tabIds: string[]) {
+    async closeTabs(wsId: string, tabIds: string[]): Promise<boolean> {
+      const state = this.byWorkspace[wsId]
+      if (!state) return false
+      const removing = new Set(tabIds)
+      if (removing.size === 0) return false
+      await this.refreshRunningTasks()
+      const activeNames: string[] = []
+      for (const tab of state.tabs) {
+        if (removing.has(tab.id)) collectActivePanes(tab.root, this.busySessions, activeNames)
+      }
+      if (!(await confirmCloseActive(activeNames))) return false
+      if (this.byWorkspace[wsId] !== state) return false
+      this.applyCloseTabs(wsId, tabIds)
+      return true
+    },
+
+    /** 实际移除标签并关闭会话（不做运行确认，确认由调用方完成）。 */
+    applyCloseTabs(wsId: string, tabIds: string[]) {
       const state = this.byWorkspace[wsId]
       if (!state) return
       const removing = new Set(tabIds)
@@ -630,48 +703,44 @@ export const useTerminalsStore = defineStore('terminals', {
       }
     },
 
-    closeOtherTabs(wsId: string, tabId: string) {
+    async closeOtherTabs(wsId: string, tabId: string) {
       const state = this.byWorkspace[wsId]
       if (!state) return
-      this.closeTabs(
+      const closed = await this.closeTabs(
         wsId,
         state.tabs.filter((t) => t.id !== tabId).map((t) => t.id),
       )
-      if (state.tabs.some((t) => t.id === tabId)) state.activeTabId = tabId
+      if (closed && state.tabs.some((t) => t.id === tabId)) state.activeTabId = tabId
     },
 
-    closeTabsToRight(wsId: string, tabId: string) {
+    async closeTabsToRight(wsId: string, tabId: string) {
       const state = this.byWorkspace[wsId]
       if (!state) return
       const index = state.tabs.findIndex((t) => t.id === tabId)
       if (index < 0) return
-      this.closeTabs(
-        wsId,
-        state.tabs.slice(index + 1).map((t) => t.id),
-      )
-      if (state.tabs.some((t) => t.id === tabId)) state.activeTabId = tabId
+      const ids = state.tabs.slice(index + 1).map((t) => t.id)
+      const closed = await this.closeTabs(wsId, ids)
+      if (closed && state.tabs.some((t) => t.id === tabId)) state.activeTabId = tabId
     },
 
-    closeTabsToLeft(wsId: string, tabId: string) {
+    async closeTabsToLeft(wsId: string, tabId: string) {
       const state = this.byWorkspace[wsId]
       if (!state) return
       const index = state.tabs.findIndex((t) => t.id === tabId)
       if (index < 0) return
-      this.closeTabs(
-        wsId,
-        state.tabs.slice(0, index).map((t) => t.id),
-      )
-      if (state.tabs.some((t) => t.id === tabId)) state.activeTabId = tabId
+      const ids = state.tabs.slice(0, index).map((t) => t.id)
+      const closed = await this.closeTabs(wsId, ids)
+      if (closed && state.tabs.some((t) => t.id === tabId)) state.activeTabId = tabId
     },
 
-    closeAllTabs(wsId: string) {
+    async closeAllTabs(wsId: string) {
       const state = this.byWorkspace[wsId]
       if (!state) return
-      this.closeTabs(
+      const closed = await this.closeTabs(
         wsId,
         state.tabs.map((t) => t.id),
       )
-      state.activeTabId = ''
+      if (closed) state.activeTabId = ''
     },
 
     /** 复制标签：按同样的分屏结构与启动命令新建一个标签，放在原标签右侧。 */

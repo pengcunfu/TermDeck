@@ -469,6 +469,16 @@ async function addWorkspace() {
   }
 }
 
+async function addTempWorkspace() {
+  try {
+    const ws = await workspaces.addTemp()
+    terminals.ensure(ws.id)
+    workspaces.setActive(ws.id)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
 async function addSubWorkspace() {
   const parent = menuWs.value
   closeMenu()
@@ -648,6 +658,29 @@ async function startRename() {
   }
 }
 
+async function openWorkspaceInExplorer() {
+  const ws = workspaces.workspaces.find((w) => w.id === menu.workspaceId)
+  closeMenu()
+  if (!ws) return
+  try {
+    await rpc.invoke('system.openExternal', { target: ws.path })
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function copyWorkspacePath() {
+  const ws = workspaces.workspaces.find((w) => w.id === menu.workspaceId)
+  closeMenu()
+  if (!ws) return
+  try {
+    await navigator.clipboard.writeText(ws.path)
+    ElMessage.success('已复制工作空间路径')
+  } catch {
+    ElMessage.error('复制路径失败')
+  }
+}
+
 async function changeWorkspacePath() {
   const ws = workspaces.workspaces.find((w) => w.id === menu.workspaceId)
   closeMenu()
@@ -687,12 +720,20 @@ async function removeWorkspace() {
   closeMenu()
   if (!ws) return
   const descendantCount = workspaces.descendantIds(ws.id).length
-  const message =
-    descendantCount > 0
-      ? `移除工作空间「${ws.name}」及其 ${descendantCount} 个子工作区？不会删除磁盘上的文件，但会关闭这些工作空间的所有终端。`
-      : `移除工作空间「${ws.name}」？不会删除磁盘上的文件，但会关闭该工作空间的所有终端。`
+  let message: string
+  if (ws.temporary) {
+    message =
+      descendantCount > 0
+        ? `移除临时工作区「${ws.name}」及其 ${descendantCount} 个子工作区？数据目录中的临时文件夹会被删除，并关闭这些工作空间的所有终端。`
+        : `移除临时工作区「${ws.name}」？数据目录中的临时文件夹会被删除，并关闭该工作空间的所有终端。`
+  } else {
+    message =
+      descendantCount > 0
+        ? `移除工作空间「${ws.name}」及其 ${descendantCount} 个子工作区？不会删除磁盘上的文件，但会关闭这些工作空间的所有终端。`
+        : `移除工作空间「${ws.name}」？不会删除磁盘上的文件，但会关闭该工作空间的所有终端。`
+  }
   try {
-    await ElMessageBox.confirm(message, '移除工作空间', {
+    await ElMessageBox.confirm(message, ws.temporary ? '移除临时工作区' : '移除工作空间', {
       confirmButtonText: '移除',
       cancelButtonText: '取消',
       type: 'warning',
@@ -855,11 +896,26 @@ onBeforeUnmount(() => {
           <path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
         </svg>
       </button>
+      <button class="add-btn temp-btn" title="新建临时工作区（保存在数据目录）" @click="addTempWorkspace">
+        <svg width="16" height="16" viewBox="0 0 16 16">
+          <circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.4" />
+          <path
+            d="M8 4.8V8l2.3 1.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
     </div>
 
     <div v-if="menu.visible" class="ctx-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @mousedown.stop>
       <button @click="openIconEditor">设置图标</button>
       <button @click="startRename">重命名</button>
+      <button @click="openWorkspaceInExplorer">在资源管理器中打开</button>
+      <button @click="copyWorkspacePath">复制路径</button>
       <button @click="changeWorkspacePath">修改路径</button>
       <button @click="addSubWorkspace">添加子工作区</button>
       <button v-if="menuWs?.parentId" @click="moveToRoot">移出父工作区</button>
@@ -1248,6 +1304,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 8px;
   width: 100%;
   flex-shrink: 0;

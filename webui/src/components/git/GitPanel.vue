@@ -2345,12 +2345,35 @@ onBeforeUnmount(() => {
   border-color: var(--border-strong);
   color: var(--text);
 }
+.seg-icon-btn {
+  flex: none;
+  width: 30px;
+  position: relative;
+}
 .seg-icon-btn .codicon {
   font-size: 15px;
+}
+.seg-icon-btn .badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  box-sizing: border-box;
+  text-align: center;
+  pointer-events: none;
 }
 .seg-view-btn {
   width: 26px;
   height: 26px;
+  margin-left: auto;
 }
 .badge {
   background: var(--bg-active);

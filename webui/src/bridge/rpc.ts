@@ -31,12 +31,16 @@ class RpcClient {
     this.transport.onMessage((data) => this.handle(data))
   }
 
-  /** timeoutMs <= 0 表示不设超时（用于等待用户交互的阻塞调用）。 */
-  invoke<M extends Method>(method: M, params?: Params<M>, options?: { timeoutMs?: number }): Promise<Result<M>> {
-    return this.invokeAny(method, params, options?.timeoutMs) as Promise<Result<M>>
+  /** timeoutMs <= 0 表示不设超时（用于等待用户交互的阻塞调用）；additionalObjects 用于把拖入的文件对象附带给宿主。 */
+  invoke<M extends Method>(
+    method: M,
+    params?: Params<M>,
+    options?: { timeoutMs?: number; additionalObjects?: unknown[] },
+  ): Promise<Result<M>> {
+    return this.invokeAny(method, params, options?.timeoutMs, options?.additionalObjects) as Promise<Result<M>>
   }
 
-  invokeAny(method: string, params?: unknown, timeoutMs = 30000): Promise<unknown> {
+  invokeAny(method: string, params?: unknown, timeoutMs = 30000, additionalObjects?: unknown[]): Promise<unknown> {
     const id = this.nextId++
     const message = { id, method, params }
 
@@ -52,7 +56,7 @@ class RpcClient {
       this.pending.set(id, { resolve, reject, timer })
 
       try {
-        this.transport.send(message)
+        this.transport.send(message, additionalObjects)
       } catch (error) {
         window.clearTimeout(timer)
         this.pending.delete(id)

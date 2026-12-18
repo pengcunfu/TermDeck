@@ -168,6 +168,7 @@ async function onGitSync() {
     </button>
     <span class="item">{{ terminalCount }} 个终端</span>
     <span class="item muted">{{ app.info?.name }} v{{ app.info?.version }}</span>
+    <span v-if="app.info?.devMode" class="dev-tag" title="开发模式（Debug 构建）">开发模式</span>
   </footer>
 </template>
 
@@ -276,6 +277,16 @@ async function onGitSync() {
   to {
     transform: rotate(360deg);
   }
+}
+.dev-tag {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #d97706;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  flex-shrink: 0;
 }
 .muted {
   color: var(--statusbar-fg);
